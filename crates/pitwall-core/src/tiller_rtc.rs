@@ -196,6 +196,20 @@ fn candidate_kinds(sdp: &str) -> Vec<&str> {
     kinds
 }
 
+/// A host candidate on a public IPv4 address, as tillerd advertises its
+/// wormhop UDP port.
+fn public_host_candidate(sdp: &str) -> Option<String> {
+    sdp.lines().filter(|l| l.starts_with("a=candidate:")).find_map(|l| {
+        let w: Vec<&str> = l.split_whitespace().collect();
+        let (ip, port, typ) = (w.get(4)?, w.get(5)?, w.get(7)?);
+        let ip: std::net::Ipv4Addr = ip.parse().ok()?;
+        // 100.64.0.0/10 is carrier-grade NAT (and Tailscale), not reachable from outside.
+        let cgnat = ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64;
+        let public = !(ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified() || cgnat);
+        (*typ == "host" && public).then(|| format!("{ip}:{port}"))
+    })
+}
+
 fn list(kinds: &[&str]) -> String {
     if kinds.is_empty() { "no candidates".into() } else { kinds.join(", ") }
 }
@@ -265,11 +279,23 @@ pub async fn open(p: &Pairing, host_id: &str) -> Result<DuplexStream> {
         // Non-trickle ICE, as on the phone: one round trip, so wait (bounded) for candidates.
         let _ = tokio::time::timeout(Duration::from_secs(5), gathered.recv()).await;
         let sdp = pc.local_description().await.ok_or_else(|| anyhow!("no local description"))?.sdp;
-        // The relay works from any network, while a signalling address may only
-        // be reachable at home, so the relay goes first.
-        let answer = match relay {
-            Some(r) => relay_exchange(&r.ntfy, &r.token, &secret, host_id, &sdp).await?,
-            None => signal_exchange(&p.signal, host_id, &secret, &sdp).await?,
+        // An https signalling URL is public (tillerd's own, through wormhop), so it
+        // goes first. A plain http one is usually only reachable at home, where the
+        // relay, which works from any network, is the better first try.
+        let signal_first = p.signal.starts_with("https://") || relay.is_none();
+        let first = match (signal_first, relay) {
+            (false, Some(r)) => relay_exchange(&r.ntfy, &r.token, &secret, host_id, &sdp).await,
+            _ => signal_exchange(&p.signal, host_id, &secret, &sdp).await,
+        };
+        let answer = match (first, relay) {
+            (Ok(a), _) => a,
+            (Err(e), Some(r)) if signal_first => relay_exchange(&r.ntfy, &r.token, &secret, host_id, &sdp)
+                .await
+                .with_context(|| format!("signalling failed ({e:#}), and so did the relay"))?,
+            (Err(e), _) if !signal_first && !p.signal.is_empty() => signal_exchange(&p.signal, host_id, &secret, &sdp)
+                .await
+                .with_context(|| format!("the relay failed ({e:#}), and so did signalling"))?,
+            (Err(e), _) => return Err(e),
         };
         pc.set_remote_description(RTCSessionDescription::answer(answer.clone())?).await?;
         let opened = async {
@@ -293,8 +319,10 @@ pub async fn open(p: &Pairing, host_id: &str) -> Result<DuplexStream> {
         // relay is obvious.
         let (ours, theirs) = (candidate_kinds(&sdp), candidate_kinds(&answer));
         let mut msg = format!("{why} (this machine offered {}, the host {})", list(&ours), list(&theirs));
-        if !ours.contains(&"relay") && !theirs.contains(&"relay") {
-            msg.push_str(". Neither side has a TURN relay, which networks like mobile data or hotel Wi-Fi often need: add Cloudflare TURN in the tillerd console under Connection");
+        if let Some(addr) = public_host_candidate(&answer) {
+            msg.push_str(&format!(". The host's public WebRTC port {addr} didn't answer: check its wormhop UDP tunnel, and that UDP gets out of this network"));
+        } else if !ours.contains(&"relay") && !theirs.contains(&"relay") {
+            msg.push_str(". The host has no public address for WebRTC: give it a wormhop UDP port (RTC_PORT in tiller's Makefile), or add Cloudflare TURN in the tillerd console under Connection");
         } else {
             msg.push_str(". A relay was offered, so UDP to it is blocked or too slow on one of the networks; a VPN, or a router that proxies UDP, does this");
         }
@@ -358,6 +386,11 @@ mod tests {
                    a=candidate:3 2 udp 1694498815 1.2.3.4 6000 typ srflx raddr 192.168.1.2 rport 5000\r\n";
         assert_eq!(candidate_kinds(sdp), vec!["host", "srflx"]);
         assert!(candidate_kinds("v=0\r\n").is_empty());
+        assert_eq!(public_host_candidate(sdp), None);
+        let wormhop = "a=candidate:1 1 udp 2130706431 192.168.50.226 34782 typ host\r\n\
+                       a=candidate:2 1 udp 2130706431 100.101.2.3 34782 typ host\r\n\
+                       a=candidate:3 1 udp 2130706431 45.33.72.178 34782 typ host\r\n";
+        assert_eq!(public_host_candidate(wormhop).as_deref(), Some("45.33.72.178:34782"));
     }
 
     // tiller's fixtures/relay.json, which pins the format across Go, Dart and here.
