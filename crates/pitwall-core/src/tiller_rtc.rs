@@ -1,0 +1,392 @@
+//! WebRTC to tillerd, for hosts pitwall can't reach over SSH. It does what the
+//! Tiller phone app does (app/lib/src/core/webrtc_link.dart and relay.dart in
+//! the tiller repo): one ordered DataChannel labelled "tiller" carries the same
+//! byte stream `tillerd stdio` would over SSH, after the SDP offer and answer
+//! go through the host's ntfy relay topic or its signalling server.
+//!
+//! The pairing secret authenticates both ends. Signalling SDPs are HMAC-signed
+//! with it, and relay messages are AES-GCM sealed with a key derived from it;
+//! either way the SDPs carry the DTLS fingerprints, so whoever carries them
+//! can't sit in the middle.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use aes_gcm::aead::{Aead, Payload};
+use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
+use anyhow::{anyhow, bail, Context, Result};
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use base64::Engine;
+use bytes::BytesMut;
+use hmac::{Hmac, Mac};
+use rand::RngCore;
+use serde_json::{json, Value};
+use sha2::Sha256;
+use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
+use tokio::sync::mpsc;
+use webrtc::data_channel::{DataChannelEvent, RTCDataChannelInit};
+use webrtc::peer_connection::{
+    PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCConfigurationBuilder,
+    RTCIceGatheringState, RTCIceServer, RTCPeerConnectionState, RTCSessionDescription,
+};
+
+use crate::tiller::Pairing;
+
+/// The DataChannel label tillerd accepts.
+const LABEL: &str = "tiller";
+/// tillerd's rtc.MaxMessage: the largest DataChannel message either side sends.
+const MAX_MESSAGE: usize = 16 << 10;
+const RELAY_PREFIX: &str = "t1.";
+
+fn hmac(secret: &[u8], msg: &str) -> Vec<u8> {
+    let mut m = <Hmac<Sha256> as KeyInit>::new_from_slice(secret).expect("HMAC takes any key length");
+    m.update(msg.as_bytes());
+    m.finalize().into_bytes().to_vec()
+}
+
+fn sign(secret: &[u8], msg: &str) -> String {
+    hex::encode(hmac(secret, msg))
+}
+
+fn verify(secret: &[u8], msg: &str, sig: &str) -> bool {
+    let Ok(sig) = hex::decode(sig) else { return false };
+    let mut m = <Hmac<Sha256> as KeyInit>::new_from_slice(secret).expect("HMAC takes any key length");
+    m.update(msg.as_bytes());
+    m.verify_slice(&sig).is_ok()
+}
+
+pub fn relay_topic(secret: &[u8], host_id: &str) -> String {
+    let h = hex::encode(hmac(secret, &format!("relay-topic\n{host_id}")));
+    format!("tiller-{}", &h[..32])
+}
+
+pub fn relay_key(secret: &[u8], host_id: &str) -> Vec<u8> {
+    hmac(secret, &format!("relay-key\n{host_id}"))
+}
+
+/// Deflates and seals a relay message: `t1.` + base64url(nonce | ciphertext | tag),
+/// with the host id as associated data. Matches Go's gcm.Seal layout.
+pub fn relay_seal(key: &[u8], host_id: &str, plain: &[u8]) -> Result<String> {
+    use std::io::Write;
+    let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
+    z.write_all(plain)?;
+    let z = z.finish()?;
+    let gcm = Aes256Gcm::new_from_slice(key).map_err(|_| anyhow!("relay key isn't 32 bytes"))?;
+    let mut nonce = [0u8; 12];
+    rand::rngs::OsRng.fill_bytes(&mut nonce);
+    let sealed = gcm
+        .encrypt(&Nonce::from(nonce), Payload { msg: &z, aad: host_id.as_bytes() })
+        .map_err(|_| anyhow!("sealing the relay message failed"))?;
+    let mut out = nonce.to_vec();
+    out.extend_from_slice(&sealed);
+    Ok(format!("{RELAY_PREFIX}{}", URL_SAFE_NO_PAD.encode(out)))
+}
+
+pub fn relay_open(key: &[u8], host_id: &str, msg: &str) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let b64 = msg.strip_prefix(RELAY_PREFIX).ok_or_else(|| anyhow!("not a relay message"))?;
+    let raw = URL_SAFE_NO_PAD.decode(b64.trim().trim_end_matches('='))?;
+    if raw.len() < 12 + 16 {
+        bail!("relay message too short");
+    }
+    let (nonce, body) = raw.split_at(12);
+    let gcm = Aes256Gcm::new_from_slice(key).map_err(|_| anyhow!("relay key isn't 32 bytes"))?;
+    let nonce: [u8; 12] = nonce.try_into().expect("split at 12");
+    let z = gcm
+        .decrypt(&Nonce::from(nonce), Payload { msg: body, aad: host_id.as_bytes() })
+        .map_err(|_| anyhow!("relay message isn't sealed with this pairing"))?;
+    let mut plain = Vec::new();
+    flate2::read::DeflateDecoder::new(&z[..]).read_to_end(&mut plain)?;
+    Ok(plain)
+}
+
+fn http() -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).build()?)
+}
+
+/// Posts the sealed offer to the host's relay topic and waits for its answer.
+async fn relay_exchange(ntfy: &str, token: &str, secret: &[u8], host_id: &str, offer: &str) -> Result<String> {
+    let c = http()?;
+    let topic_url = format!("{}/{}", ntfy.trim_end_matches('/'), relay_topic(secret, host_id));
+    let key = relay_key(secret, host_id);
+    let auth = |r: reqwest::RequestBuilder| if token.is_empty() { r } else { r.bearer_auth(token) };
+    let id = hex::encode(rand::random::<[u8; 8]>());
+    let msg = json!({"k": "offer", "id": id, "sdp": offer, "ts": crate::now_unix()});
+    let sealed = relay_seal(&key, host_id, msg.to_string().as_bytes())?;
+
+    let resp = auth(c.post(&topic_url)).body(sealed).timeout(Duration::from_secs(15)).send().await.context("relay")?;
+    if !resp.status().is_success() {
+        bail!("relay: {} {}", resp.status(), resp.text().await.unwrap_or_default().trim());
+    }
+    let pub_id = resp.json::<Value>().await.ok().and_then(|v| v["id"].as_str().map(String::from)).unwrap_or_default();
+
+    // One streaming subscription from just after the offer: ntfy replays an
+    // answer that landed before the stream opened, and polling would eat into
+    // ntfy.sh's request limits.
+    let since = if pub_id.is_empty() { "all".to_string() } else { pub_id };
+    let wait = async {
+        let mut resp = auth(c.get(format!("{topic_url}/json?since={since}"))).send().await.context("relay subscribe")?;
+        if !resp.status().is_success() {
+            bail!("relay subscribe: {}", resp.status());
+        }
+        let mut buf = Vec::new();
+        while let Some(chunk) = resp.chunk().await? {
+            buf.extend_from_slice(&chunk);
+            while let Some(nl) = buf.iter().position(|&b| b == b'\n') {
+                let line: Vec<u8> = buf.drain(..=nl).collect();
+                let Ok(ev) = serde_json::from_slice::<Value>(&line) else { continue };
+                if ev["event"] != "message" {
+                    continue;
+                }
+                let mut text = ev["message"].as_str().unwrap_or_default().to_string();
+                // ntfy turns messages over 4 KB into attachments.
+                if let Some(url) = ev["attachment"]["url"].as_str() {
+                    text = auth(c.get(url)).timeout(Duration::from_secs(15)).send().await?.text().await?;
+                }
+                if !text.starts_with(RELAY_PREFIX) {
+                    continue;
+                }
+                // Anything else on the topic (older offers, other clients) won't open or match.
+                let Ok(plain) = relay_open(&key, host_id, &text) else { continue };
+                let Ok(m) = serde_json::from_slice::<Value>(&plain) else { continue };
+                if m["k"] == "answer" && m["id"] == id.as_str() {
+                    return Ok(m["sdp"].as_str().unwrap_or_default().to_string());
+                }
+            }
+        }
+        bail!("the relay stream ended without an answer")
+    };
+    match tokio::time::timeout(Duration::from_secs(30), wait).await {
+        Ok(r) => r,
+        Err(_) => bail!("no answer through the relay; is tillerd running with the relay on?"),
+    }
+}
+
+async fn signal_exchange(signal: &str, host_id: &str, secret: &[u8], offer: &str) -> Result<String> {
+    let url = format!("{}/v1/hosts/{host_id}/offer", signal.trim_end_matches('/'));
+    let resp = http()?
+        .post(&url)
+        .json(&json!({"sdp": offer, "sig": sign(secret, &format!("offer\n{offer}"))}))
+        .timeout(Duration::from_secs(35))
+        .send()
+        .await
+        .with_context(|| format!("signalling at {signal}"))?;
+    if !resp.status().is_success() {
+        bail!("signalling: {} {}", resp.status(), resp.text().await.unwrap_or_default().trim());
+    }
+    let v: Value = resp.json().await?;
+    let sdp = v["sdp"].as_str().unwrap_or_default();
+    if !verify(secret, &format!("answer\n{sdp}"), v["sig"].as_str().unwrap_or_default()) {
+        bail!("the answer wasn't signed by the paired host");
+    }
+    Ok(sdp.to_string())
+}
+
+struct Handler {
+    gathered: mpsc::Sender<()>,
+    failed: mpsc::Sender<String>,
+}
+
+#[async_trait::async_trait]
+impl PeerConnectionEventHandler for Handler {
+    async fn on_ice_gathering_state_change(&self, s: RTCIceGatheringState) {
+        if s == RTCIceGatheringState::Complete {
+            let _ = self.gathered.try_send(());
+        }
+    }
+
+    async fn on_connection_state_change(&self, s: RTCPeerConnectionState) {
+        if matches!(s, RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed | RTCPeerConnectionState::Disconnected) {
+            let _ = self.failed.try_send(format!("WebRTC {s}"));
+        }
+    }
+}
+
+/// Opens the DataChannel and returns it as a byte stream. Dropping the stream
+/// closes the peer connection.
+pub async fn open(p: &Pairing, host_id: &str) -> Result<DuplexStream> {
+    let secret = STANDARD.decode(p.secret.trim()).context("the pairing secret isn't base64; pair again")?;
+    let relay = p.relay.as_ref().filter(|r| !r.ntfy.is_empty());
+    if relay.is_none() && p.signal.is_empty() {
+        bail!("this host has no WebRTC route; turn on the relay or signalling in the tillerd console, then pair again");
+    }
+
+    let ice = p
+        .ice
+        .iter()
+        .map(|s| RTCIceServer { urls: s.urls.clone(), username: s.username.clone(), credential: s.credential.clone() })
+        .collect();
+    let (gathered_tx, mut gathered) = mpsc::channel(1);
+    let (failed_tx, mut failed) = mpsc::channel(4);
+    let pc = PeerConnectionBuilder::new()
+        .with_configuration(RTCConfigurationBuilder::new().with_ice_servers(ice).build())
+        .with_handler(Arc::new(Handler { gathered: gathered_tx, failed: failed_tx }))
+        // A wildcard binds one socket per interface, which is what gives host candidates.
+        .with_udp_addrs(vec!["0.0.0.0:0".to_string()])
+        .build()
+        .await
+        .context("starting WebRTC")?;
+    let pc: Arc<dyn PeerConnection> = Arc::new(pc);
+    let dc = pc
+        .create_data_channel(LABEL, Some(RTCDataChannelInit { ordered: true, ..Default::default() }))
+        .await?;
+
+    let result = async {
+        let offer = pc.create_offer(None).await?;
+        pc.set_local_description(offer).await?;
+        // Non-trickle ICE, as on the phone: one round trip, so wait (bounded) for candidates.
+        let _ = tokio::time::timeout(Duration::from_secs(5), gathered.recv()).await;
+        let sdp = pc.local_description().await.ok_or_else(|| anyhow!("no local description"))?.sdp;
+        // The relay works from any network, while a signalling address may only
+        // be reachable at home, so the relay goes first.
+        let answer = match relay {
+            Some(r) => relay_exchange(&r.ntfy, &r.token, &secret, host_id, &sdp).await?,
+            None => signal_exchange(&p.signal, host_id, &secret, &sdp).await?,
+        };
+        pc.set_remote_description(RTCSessionDescription::answer(answer)?).await?;
+        let opened = async {
+            while let Some(ev) = dc.poll().await {
+                match ev {
+                    DataChannelEvent::OnOpen => return Ok(()),
+                    DataChannelEvent::OnClose => bail!("the DataChannel closed before it opened"),
+                    _ => {}
+                }
+            }
+            bail!("the DataChannel closed before it opened")
+        };
+        tokio::select! {
+            r = opened => r,
+            Some(why) = failed.recv() => bail!("{why}"),
+            _ = tokio::time::sleep(Duration::from_secs(20)) => bail!("the DataChannel didn't open; check STUN/TURN in the tillerd console"),
+        }
+    }
+    .await;
+    if let Err(e) = result {
+        let _ = pc.close().await;
+        return Err(e);
+    }
+
+    let (ours, theirs) = tokio::io::duplex(256 << 10);
+    let (mut rd, mut wr) = tokio::io::split(ours);
+    let (pc2, dc2) = (pc.clone(), dc.clone());
+    tokio::spawn(async move {
+        let mut buf = vec![0u8; MAX_MESSAGE];
+        loop {
+            match rd.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if dc2.send(BytesMut::from(&buf[..n])).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        // The Link is gone (or the channel is): tear the connection down.
+        let _ = dc2.close().await;
+        let _ = pc2.close().await;
+    });
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                ev = dc.poll() => match ev {
+                    Some(DataChannelEvent::OnMessage(m)) => {
+                        if wr.write_all(&m.data).await.is_err() {
+                            break;
+                        }
+                    }
+                    Some(DataChannelEvent::OnClose) | None => break,
+                    _ => {}
+                },
+                Some(_) = failed.recv() => break,
+            }
+        }
+        // Dropping the writer ends the Link's read loop.
+        let _ = wr.shutdown().await;
+        let _ = pc.close().await;
+    });
+    Ok(theirs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // tiller's fixtures/relay.json, which pins the format across Go, Dart and here.
+    const SECRET: &str = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+    const HOST: &str = "a1b2c3d4e5f6a7b8c9d0e1f2";
+    const KEY: &str = "HeXZESL2/Ng57fTX8QLyiIMFcDyGavMn9ZVYdDSk4YY=";
+    const TOPIC: &str = "tiller-753ca6a53db85f8fd3ad89a48ae6f86d";
+    const SEALED: &str = "t1.sad3BDP8rGPWoURGi5L2MmKPrirNOKgtTy9eLGFvd7Hrh6ZXl8WxObC0zlz-7tV74k8pHiOeCeR47LXnY7CQdlxAq2_D9165U7bC54hbYewRsYgNbHH5c_n8o66hTLWmZdXHNVlwezMi7XPuQg";
+    const PLAIN: &str = "{\"k\":\"offer\",\"id\":\"o1\",\"sdp\":\"v=0\\r\\no=- 1 2 IN IP4 127.0.0.1\\r\\n\",\"ts\":1764000000}";
+
+    #[test]
+    fn relay_matches_the_fixture() {
+        let secret = STANDARD.decode(SECRET).unwrap();
+        assert_eq!(relay_topic(&secret, HOST), TOPIC);
+        let key = relay_key(&secret, HOST);
+        assert_eq!(STANDARD.encode(&key), KEY);
+        assert_eq!(relay_open(&key, HOST, SEALED).unwrap(), PLAIN.as_bytes());
+        let again = relay_seal(&key, HOST, PLAIN.as_bytes()).unwrap();
+        assert_eq!(relay_open(&key, HOST, &again).unwrap(), PLAIN.as_bytes());
+        assert!(relay_open(&key, "another-host", SEALED).is_err());
+    }
+
+    /// Against a real tillerd: TILLER_PAIRING='<pairing JSON>' cargo test -p pitwall-core
+    /// live_tillerd -- --ignored --nocapture
+    /// With TILLER_E2E_TMUX=1 it also starts a session called pitwall-e2e and types into
+    /// it, so only set that against a tillerd with a throwaway tmux server.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn live_tillerd() {
+        use crate::tiller::{active_pane, parse_pairing, sessions, Incoming, Link};
+        let text = std::env::var("TILLER_PAIRING").expect("TILLER_PAIRING");
+        let (h, p) = parse_pairing(&text).unwrap();
+
+        let wrong = crate::tiller::Pairing { secret: STANDARD.encode([7u8; 32]), ..p.clone() };
+        let e = Link::connect_webrtc(&wrong, &h.host_id).await.err().expect("a wrong secret must fail");
+        println!("wrong secret: {e:#}");
+
+        let (link, mut rx) = Link::connect_webrtc(&p, &h.host_id).await.unwrap();
+        let s = sessions(&link).await.unwrap();
+        println!("{} sessions over WebRTC: {:?}", s.len(), s.iter().map(|s| &s.name).collect::<Vec<_>>());
+        if std::env::var("TILLER_E2E_TMUX").as_deref() != Ok("1") {
+            return;
+        }
+        link.call("sessions.new", json!({"name": "pitwall-e2e"})).await.unwrap();
+        let layout = link.call("sessions.attach", json!({"name": "pitwall-e2e", "cols": 80, "rows": 24})).await.unwrap();
+        let pane = active_pane(&layout).unwrap();
+        // 20 KB of input is more than one DataChannel message, so the chunking is
+        // exercised both ways (the tty echoes it back). -icanon lifts the tty's
+        // line-length limit; +1 keeps the answer out of the echoed command.
+        link.input(pane, b"stty -icanon; head -c 20000 | wc -c | awk '{print $1+1}'\r");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        link.input(pane, &[b'x'; 20_000]);
+        let mut out = String::new();
+        let got = tokio::time::timeout(Duration::from_secs(15), async {
+            while let Some(m) = rx.recv().await {
+                if let Incoming::PaneOut { pane: p2, data } = m {
+                    if p2 == pane {
+                        out.push_str(&String::from_utf8_lossy(&data));
+                        if out.contains("20001") {
+                            return true;
+                        }
+                    }
+                }
+            }
+            false
+        })
+        .await;
+        let _ = link.call("sessions.kill", json!({"name": "pitwall-e2e"})).await;
+        assert_eq!(got, Ok(true), "pane output: {}", &out[out.len().saturating_sub(300)..]);
+        println!("sent 20000 bytes into a pane and read the count back over WebRTC");
+    }
+
+    #[test]
+    fn signatures() {
+        let s = b"secret";
+        let sig = sign(s, "offer\nv=0");
+        assert!(verify(s, "offer\nv=0", &sig));
+        assert!(!verify(s, "answer\nv=0", &sig));
+        assert!(!verify(b"other", "offer\nv=0", &sig));
+    }
+}

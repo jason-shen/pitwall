@@ -68,9 +68,10 @@ impl App {
         v.loading = true;
         let (tx, ctx, host) = (self.tx.clone(), self.ctx.clone(), name.to_string());
         self.rt.spawn(async move {
-            // Batch mode: there's no terminal here for ssh to ask in.
+            // Batch mode: there's no terminal here for ssh to ask in, so a host
+            // that wants a password goes over WebRTC, if it's paired for it.
             let r = async {
-                let (link, _rx) = Link::connect_ssh(&h, true).await?;
+                let (link, _rx) = Link::connect(&h, true).await?;
                 tiller::sessions(&link).await
             }
             .await
@@ -112,6 +113,11 @@ impl App {
         if let Some(helper) = h.helper.as_deref().filter(|s| !s.trim().is_empty()) {
             cmd.extend(["--helper".into(), sh_quote(helper)]);
         }
+        // The card loads the WebRTC pairing itself by host id; the secret
+        // stays off the command line.
+        if !h.host_id.is_empty() {
+            cmd.extend(["--host-id".into(), sh_quote(&h.host_id), "--transport".into(), h.transport.as_str().into()]);
+        }
         let (rows, cols) = self.pane_grid();
         let req = NewTask {
             name: format!("{session} · {}", h.name),
@@ -140,7 +146,7 @@ impl App {
         let (tx, ctx, hname) = (self.tx.clone(), self.ctx.clone(), host.to_string());
         self.rt.spawn(async move {
             let r = async {
-                let (link, _rx) = Link::connect_ssh(&h, true).await?;
+                let (link, _rx) = Link::connect(&h, true).await?;
                 link.call("sessions.new", json!({"name": name})).await?;
                 anyhow::Ok(name)
             }
@@ -167,7 +173,17 @@ impl App {
     pub fn tiller_add_from_form(&mut self) {
         let text = self.tiller.form.clone().unwrap_or_default();
         match tiller::parse_pairing(&text) {
-            Ok(h) => {
+            Ok((h, p)) => {
+                let saved = if p.has_route() {
+                    tiller::save_pairing(&h.host_id, &p)
+                } else {
+                    tiller::remove_pairing(&h.host_id);
+                    Ok(())
+                };
+                if let Err(e) = saved {
+                    self.notify(format!("{e:#}"), true);
+                    return;
+                }
                 self.tiller.form = None;
                 self.tiller_save_host(h);
             }
@@ -201,7 +217,11 @@ impl App {
     }
 
     pub fn tiller_remove(&mut self, name: &str) {
+        let id = self.tiller_host(name).map(|h| h.host_id).unwrap_or_default();
         self.settings.tiller_hosts.retain(|h| h.name != name);
+        if !id.is_empty() && !self.settings.tiller_hosts.iter().any(|h| h.host_id == id) {
+            tiller::remove_pairing(&id);
+        }
         self.tiller.hosts.remove(name);
         self.notify(tr("Removed. Its open cards keep running until you close them."), false);
     }

@@ -20,10 +20,13 @@ impl Drop for Raw {
 }
 
 pub async fn pane(host: TillerHost, session: &str, pane: Option<u32>) -> Result<()> {
-    eprintln!("Connecting to {} ({})…", host.name, host.ssh_target());
-    // Not batch mode: ssh can still ask for a password or a host key here,
-    // since this runs in a terminal.
-    let (link, mut rx) = Link::connect_ssh(&host, false).await?;
+    // This runs in a terminal, so ssh could ask for a password or a host key here.
+    // With WebRTC to fall back on, don't let it: a host that wants a password
+    // should be reached over WebRTC, not stop at a prompt.
+    let rtc = !host.host_id.is_empty() && tiller::load_pairing(&host.host_id).is_some_and(|p| p.has_route());
+    let host = TillerHost { webrtc: rtc, ..host };
+    eprintln!("Connecting to {} ({})…", host.name, host.route_label());
+    let (link, mut rx) = Link::connect(&host, rtc).await?;
     let (cols, rows) = crossterm::terminal::size().unwrap_or((120, 40));
     let layout = link
         .call("sessions.attach", json!({"name": session, "cols": cols, "rows": rows}))

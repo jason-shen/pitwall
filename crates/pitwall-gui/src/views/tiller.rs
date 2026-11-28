@@ -49,7 +49,7 @@ pub fn section(ui: &mut Ui, app: &mut App, acts: &mut Vec<Action>) {
         let view = app.tiller.hosts.get(&h.name).cloned().unwrap_or_default();
         ui.horizontal(|ui| {
             ui.label(RichText::new(&h.name).strong().color(TEXT));
-            ui.label(RichText::new(h.ssh_target()).small().color(MUTED));
+            ui.label(RichText::new(h.route_label()).small().color(MUTED));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let remove = ui
                     .add(egui::Button::new(RichText::new("✕").small().color(MUTED)).frame(false))
