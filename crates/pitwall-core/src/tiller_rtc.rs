@@ -27,7 +27,7 @@ use tokio::sync::mpsc;
 use webrtc::data_channel::{DataChannelEvent, RTCDataChannelInit};
 use webrtc::peer_connection::{
     PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCConfigurationBuilder,
-    RTCIceGatheringState, RTCIceServer, RTCPeerConnectionState, RTCSessionDescription,
+    RTCIceGatheringState, RTCIceServer, RTCPeerConnectionState, RTCSessionDescription, SettingEngineBuilder,
 };
 
 use crate::tiller::Pairing;
@@ -213,8 +213,10 @@ impl PeerConnectionEventHandler for Handler {
         }
     }
 
+    // Disconnected isn't here: it only means nothing arrived for a few seconds,
+    // and a lossy relay path does that and comes back. Failed follows if it doesn't.
     async fn on_connection_state_change(&self, s: RTCPeerConnectionState) {
-        if matches!(s, RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed | RTCPeerConnectionState::Disconnected) {
+        if matches!(s, RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed) {
             let _ = self.failed.try_send(format!("WebRTC {s}"));
         }
     }
@@ -236,8 +238,16 @@ pub async fn open(p: &Pairing, host_id: &str) -> Result<DuplexStream> {
         .collect();
     let (gathered_tx, mut gathered) = mpsc::channel(1);
     let (failed_tx, mut failed) = mpsc::channel(4);
+    // The defaults give each candidate pair 1.4s to answer and call a 5s silence a
+    // disconnect. Through a TURN relay on a bad link we've measured 3s round trips
+    // and 8s gaps, which never got past that, so check slower and for longer.
+    let settings = SettingEngineBuilder::new()
+        .with_ice_connection_attempts(Some(Duration::from_millis(500)), Some(60))
+        .with_ice_timeouts(Some(Duration::from_secs(15)), Some(Duration::from_secs(45)), Some(Duration::from_secs(2)))
+        .build();
     let pc = PeerConnectionBuilder::new()
         .with_configuration(RTCConfigurationBuilder::new().with_ice_servers(ice).build())
+        .with_setting_engine(settings)
         .with_handler(Arc::new(Handler { gathered: gathered_tx, failed: failed_tx }))
         // A wildcard binds one socket per interface, which is what gives host candidates.
         .with_udp_addrs(vec!["0.0.0.0:0".to_string()])
@@ -275,7 +285,8 @@ pub async fn open(p: &Pairing, host_id: &str) -> Result<DuplexStream> {
         let why = tokio::select! {
             r = opened => return r,
             Some(why) = failed.recv() => why,
-            _ = tokio::time::sleep(Duration::from_secs(20)) => "the DataChannel didn't open".to_string(),
+            // tillerd closes a connection that hasn't opened after 45s.
+            _ = tokio::time::sleep(Duration::from_secs(45)) => "the DataChannel didn't open".to_string(),
         };
         // The offer and answer got through, so this is ICE finding no path
         // between the two networks. Say what each side offered, so a missing
@@ -284,6 +295,8 @@ pub async fn open(p: &Pairing, host_id: &str) -> Result<DuplexStream> {
         let mut msg = format!("{why} (this machine offered {}, the host {})", list(&ours), list(&theirs));
         if !ours.contains(&"relay") && !theirs.contains(&"relay") {
             msg.push_str(". Neither side has a TURN relay, which networks like mobile data or hotel Wi-Fi often need: add Cloudflare TURN in the tillerd console under Connection");
+        } else {
+            msg.push_str(". A relay was offered, so UDP to it is blocked or too slow on one of the networks; a VPN, or a router that proxies UDP, does this");
         }
         bail!("{msg}")
     }
