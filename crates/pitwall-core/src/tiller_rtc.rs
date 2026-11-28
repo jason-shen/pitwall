@@ -182,6 +182,24 @@ async fn signal_exchange(signal: &str, host_id: &str, secret: &[u8], offer: &str
     Ok(sdp.to_string())
 }
 
+/// The kinds of ICE candidate in an SDP: host, srflx (from STUN), relay (TURN).
+fn candidate_kinds(sdp: &str) -> Vec<&str> {
+    let mut kinds = Vec::new();
+    for l in sdp.lines().filter(|l| l.starts_with("a=candidate:")) {
+        let mut words = l.split_whitespace();
+        if let Some(k) = words.find(|w| *w == "typ").and_then(|_| words.next()) {
+            if !kinds.contains(&k) {
+                kinds.push(k);
+            }
+        }
+    }
+    kinds
+}
+
+fn list(kinds: &[&str]) -> String {
+    if kinds.is_empty() { "no candidates".into() } else { kinds.join(", ") }
+}
+
 struct Handler {
     gathered: mpsc::Sender<()>,
     failed: mpsc::Sender<String>,
@@ -243,7 +261,7 @@ pub async fn open(p: &Pairing, host_id: &str) -> Result<DuplexStream> {
             Some(r) => relay_exchange(&r.ntfy, &r.token, &secret, host_id, &sdp).await?,
             None => signal_exchange(&p.signal, host_id, &secret, &sdp).await?,
         };
-        pc.set_remote_description(RTCSessionDescription::answer(answer)?).await?;
+        pc.set_remote_description(RTCSessionDescription::answer(answer.clone())?).await?;
         let opened = async {
             while let Some(ev) = dc.poll().await {
                 match ev {
@@ -254,11 +272,20 @@ pub async fn open(p: &Pairing, host_id: &str) -> Result<DuplexStream> {
             }
             bail!("the DataChannel closed before it opened")
         };
-        tokio::select! {
-            r = opened => r,
-            Some(why) = failed.recv() => bail!("{why}"),
-            _ = tokio::time::sleep(Duration::from_secs(20)) => bail!("the DataChannel didn't open; check STUN/TURN in the tillerd console"),
+        let why = tokio::select! {
+            r = opened => return r,
+            Some(why) = failed.recv() => why,
+            _ = tokio::time::sleep(Duration::from_secs(20)) => "the DataChannel didn't open".to_string(),
+        };
+        // The offer and answer got through, so this is ICE finding no path
+        // between the two networks. Say what each side offered, so a missing
+        // relay is obvious.
+        let (ours, theirs) = (candidate_kinds(&sdp), candidate_kinds(&answer));
+        let mut msg = format!("{why} (this machine offered {}, the host {})", list(&ours), list(&theirs));
+        if !ours.contains(&"relay") && !theirs.contains(&"relay") {
+            msg.push_str(". Neither side has a TURN relay, which networks like mobile data or hotel Wi-Fi often need: add Cloudflare TURN in the tillerd console under Connection");
         }
+        bail!("{msg}")
     }
     .await;
     if let Err(e) = result {
@@ -310,6 +337,15 @@ pub async fn open(p: &Pairing, host_id: &str) -> Result<DuplexStream> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_candidate_kinds() {
+        let sdp = "v=0\r\na=candidate:1 1 udp 2130706431 192.168.1.2 5000 typ host\r\n\
+                   a=candidate:2 1 udp 1694498815 1.2.3.4 6000 typ srflx raddr 192.168.1.2 rport 5000\r\n\
+                   a=candidate:3 2 udp 1694498815 1.2.3.4 6000 typ srflx raddr 192.168.1.2 rport 5000\r\n";
+        assert_eq!(candidate_kinds(sdp), vec!["host", "srflx"]);
+        assert!(candidate_kinds("v=0\r\n").is_empty());
+    }
 
     // tiller's fixtures/relay.json, which pins the format across Go, Dart and here.
     const SECRET: &str = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";

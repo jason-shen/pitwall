@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - name: Is its version released?
@@ -48,6 +48,21 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           path: website
+          name: github-pages-${{ github.run_attempt }}
+      # A re-run keeps the earlier attempts' artifacts, and deploy-pages
+      # refuses when more than one has its name, so each attempt names its own.
+      # GitHub's artifact list can also lag the upload by a moment, and
+      # deploy-pages doesn't retry an empty list, so try again after a pause.
       - if: steps.released.outputs.ok == 'true'
         id: deployment
+        continue-on-error: true
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+      - if: steps.released.outputs.ok == 'true' && steps.deployment.outcome == 'failure'
+        run: sleep 20
+      - if: steps.released.outputs.ok == 'true' && steps.deployment.outcome == 'failure'
+        id: deployment_retry
+        uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
