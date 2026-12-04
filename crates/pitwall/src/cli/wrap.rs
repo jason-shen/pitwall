@@ -26,7 +26,13 @@ pub async fn run(program: &str, args: &[String]) -> Result<()> {
         std::process::exit(127);
     };
     let mut cmd = Command::new(&real);
-    cmd.arg0(program).args(args);
+    cmd.arg0(program);
+    if memory_hooks(program, args) {
+        let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("pitwall"));
+        cmd.arg("--settings")
+            .arg(crate::daemon::task::memory_settings(&exe));
+    }
+    cmd.args(args);
     let dir = match session_dir(program, args) {
         Some(d) => Some(d),
         None => worktree_dir(args).await,
@@ -38,6 +44,31 @@ pub async fn run(program: &str, args: &[String]) -> Result<()> {
     let e = cmd.exec();
     eprintln!("{program}: {e}");
     std::process::exit(126);
+}
+
+/// Whether to hand a `claude` typed here the project's memory. Only for a
+/// session (no arguments, flags, or a prompt): `--settings` in front of a
+/// subcommand like `claude plugin` could stop it working. A `--settings` of
+/// your own wins.
+fn memory_hooks(program: &str, args: &[String]) -> bool {
+    if program != "claude"
+        || std::env::var_os("PITWALL_TASK_ID").is_none()
+        || std::env::var_os("PITWALL_MEMORY_OFF").is_some()
+        || args
+            .iter()
+            .any(|a| a == "--settings" || a.starts_with("--settings="))
+    {
+        return false;
+    }
+    let session = match args.first() {
+        None => true,
+        Some(a) if NO_WORK.contains(&a.as_str()) => false,
+        Some(a) => a.starts_with('-') || a.contains(char::is_whitespace),
+    };
+    session
+        && pitwall_core::config::Config::load()
+            .map(|c| c.memory.enabled)
+            .unwrap_or(false)
 }
 
 /// `claude --resume <id>` has to run in the folder the session started in,

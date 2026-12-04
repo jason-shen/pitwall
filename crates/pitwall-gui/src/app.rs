@@ -10,7 +10,8 @@ use pitwall_core::config::Config;
 use pitwall_core::editor::Editor;
 use pitwall_core::git::{self, Branch, Change, Commit, DiffMode, ParsedDiff};
 use pitwall_core::proto::{
-    Approval, ApprovalSource, NewTask, Push, Request, Response, SnapshotInfo, TaskInfo, TaskStatus,
+    Approval, ApprovalSource, Memory, MemoryDraft, MemoryEdit, MemoryKind, NewTask, Push, Request,
+    Response, SnapshotInfo, TaskInfo, TaskStatus,
 };
 use pitwall_core::tree::Tree;
 
@@ -27,6 +28,8 @@ pub enum Child {
     Changes,
     Files,
     File(PathBuf),
+    /// The project's memory.
+    Memory,
 }
 
 /// One card's content: which task, and which of its children.
@@ -366,6 +369,32 @@ pub enum Reply {
     /// Each project's leftover branches: its root, the repo, what's left.
     Leftovers(Vec<(String, PathBuf, Vec<git::Leftover>)>),
     Fleet(crate::remote::FleetReply),
+    Memories {
+        root: String,
+        result: Result<Vec<Memory>, String>,
+    },
+}
+
+/// A project's memories, from the daemon.
+pub struct MemList {
+    pub list: Result<Vec<Memory>, String>,
+    pub loading: bool,
+    /// Changed since it was fetched; fetched again when next shown.
+    pub dirty: bool,
+}
+
+/// What's typed in the Memory view.
+#[derive(Default)]
+pub struct MemUi {
+    pub query: String,
+    pub draft: String,
+    pub kind: Option<MemoryKind>,
+    pub pin: bool,
+    /// The memory being rewritten, and the text so far.
+    pub editing: Option<(i64, String)>,
+    /// Forget was clicked once on this one; a second click forgets it.
+    pub forgetting: Option<i64>,
+    pub show_archived: bool,
 }
 
 /// Where a worktree's branch is, from the poll that notices you committed.
@@ -624,6 +653,9 @@ pub struct App {
     leftovers: HashMap<String, (PathBuf, Vec<git::Leftover>)>,
     leftovers_running: bool,
     last_leftovers: Instant,
+    /// Each project's memories as last fetched, by its root.
+    pub memories: HashMap<String, MemList>,
+    pub mem_ui: MemUi,
     pub ask_branch: Option<AskBranch>,
     /// When you last typed; a dialog doesn't open under your fingers.
     last_typed: Instant,
@@ -826,6 +858,8 @@ impl App {
             leftovers: HashMap::new(),
             leftovers_running: false,
             last_leftovers: Instant::now() - Duration::from_secs(60),
+            memories: HashMap::new(),
+            mem_ui: MemUi::default(),
             ask_branch: None,
             last_typed: Instant::now(),
             reviews_due: vec![],
@@ -2514,7 +2548,83 @@ impl App {
                     self.ask_branch = None;
                 }
             }
+            // Which roots it touches isn't worth working out: a nested repo
+            // or a shared memory shows under more than one. All are fetched
+            // again the next time they're drawn.
+            Push::MemoryChanged { .. } => {
+                for m in self.memories.values_mut() {
+                    m.dirty = true;
+                }
+            }
         }
+    }
+
+    /// A project's memories, fetching them when they're not here yet or
+    /// changed since.
+    pub fn memories_of(&mut self, root: &str) -> Option<&MemList> {
+        let fetch = match self.memories.get(root) {
+            None => true,
+            Some(m) => m.dirty && !m.loading,
+        };
+        if fetch && self.client.is_some() {
+            let e = self.memories.entry(root.to_string()).or_insert(MemList {
+                list: Ok(vec![]),
+                loading: true,
+                dirty: false,
+            });
+            e.loading = true;
+            e.dirty = false;
+            let r = root.to_string();
+            self.call(
+                Request::Memories {
+                    dir: root.to_string(),
+                    query: None,
+                    all: true,
+                    limit: 0,
+                },
+                move |res| {
+                    Some(Reply::Memories {
+                        root: r,
+                        result: match res {
+                            Ok(Response::Memories(v)) => Ok(v),
+                            Ok(Response::Error(e)) | Err(e) => Err(e),
+                            Ok(_) => Err("unexpected reply".into()),
+                        },
+                    })
+                },
+            );
+        }
+        self.memories.get(root)
+    }
+
+    pub fn remember(&mut self, root: &str, text: String, kind: MemoryKind, pinned: bool) {
+        let draft = MemoryDraft {
+            dir: root.to_string(),
+            kind,
+            text,
+            paths: vec![],
+            pinned,
+            global: false,
+            source: "you".into(),
+        };
+        self.call(Request::Remember(draft), |r| match r {
+            Err(e) => Some(Reply::Notice(e, true)),
+            _ => None,
+        });
+    }
+
+    pub fn edit_memory(&mut self, id: i64, edit: MemoryEdit) {
+        self.call(Request::EditMemory { id, edit }, |r| match r {
+            Err(e) => Some(Reply::Notice(e, true)),
+            _ => None,
+        });
+    }
+
+    pub fn forget_memory(&mut self, id: i64) {
+        self.call(Request::ForgetMemory { id }, |r| match r {
+            Err(e) => Some(Reply::Notice(e, true)),
+            _ => None,
+        });
     }
 
     /// Answer the terminal waiting on a branch name. None runs its agent in
@@ -2696,6 +2806,18 @@ impl App {
             Reply::Leftovers(v) => {
                 self.leftovers_running = false;
                 self.leftovers = v.into_iter().map(|(p, repo, l)| (p, (repo, l))).collect();
+            }
+            Reply::Memories { root, result } => {
+                // Changed again while this was on its way: fetch once more.
+                let dirty = self.memories.get(&root).is_some_and(|m| m.dirty);
+                self.memories.insert(
+                    root,
+                    MemList {
+                        list: result,
+                        loading: false,
+                        dirty,
+                    },
+                );
             }
             Reply::Fleet(r) => self.on_fleet(r),
             Reply::Diffstats(v) => {

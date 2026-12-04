@@ -25,6 +25,7 @@ It's also a real terminal, drawn on the GPU, so the agents run in their own TUIs
 - **Briefs** linked to the agents building them: the agent ticks off each step as it finishes it, and **Review →** takes you to its diff.
 - **Review built for agents:** diff against the agent's base, line comments sent back to it, discard a hunk, Accept to commit and merge.
 - **Agents that talk to each other** through the `pitwall` command: list, message, wait on and read one another.
+- **Project memory.** What agents learn about a project is kept between sessions and handed to the next ones: pinned facts and where the branch left off when a session starts, matching notes with each prompt. It learns from finished sessions too, and you review what it keeps.
 - **Projects first.** The sidebar is a tree of your projects, each with its Changes, Files, briefs and terminals.
 - **Remotes.** SSH sessions to your servers as terminal cards: groups, Connect all side by side, typing broadcast to every box, a command run across many, and agents running on a server listed with your own.
 - **API keys, locked away.** A Keys tab keeps tokens encrypted (AES-256-GCM) behind their own password, which revealing or copying one always asks for.
@@ -210,6 +211,31 @@ pitwall brief tick 2                    # mark step 2 done (untick to undo)
 
 Claude Code agents started by pitwall are told all of this in their system prompt. For an agent you started yourself in a terminal, ask it to run `pitwall guide`. Every message shows as a toast in the app and is kept in the audit log.
 
+## Project memory
+
+Each project keeps what agents learned about it: decisions and why, conventions, gotchas, facts about the setup. A new session doesn't start from nothing, and it isn't handed everything either. It gets layers, cheapest first:
+
+1. **When a session starts:** the project's pinned memories, a handoff saying where work on this branch left off, and the other agents working in the project.
+2. **With each prompt:** memories that match what you typed, each one once per session. A prompt that matches nothing adds nothing.
+3. **On request:** `pitwall recall "<words>"` searches the rest.
+
+```sh
+pitwall remember "staging resets every night at 02:00 UTC"         # a fact for later sessions
+pitwall remember --kind gotcha --path Makefile "plain cargo can't link musl; use cargo zigbuild"
+pitwall remember --pin --kind convention "comments explain constraints, not the code"
+pitwall recall musl linker                 # search
+pitwall memory                             # everything for this project
+pitwall memory review                      # what it learned from sessions, waiting for you
+pitwall memory accept 12 13 | reject 14    # keep or drop suggestions
+pitwall memory pin 9 | edit 9 "…" | archive 9 | forget 9
+```
+
+Agents add to it the same way. When a Claude session compacts or ends, or after a long turn, a small model (Haiku, run through your `claude` login with no tools and none of your settings) reads the part of the transcript it hasn't read yet. It suggests what's worth keeping and writes the branch's handoff. Suggestions wait under **Memory** in the sidebar, or in `pitwall memory review`, until you keep them.
+
+A memory tied to files (`--path`) is marked as possibly out of date once those files change in git. Agents see that mark, and **Still true** or `pitwall memory confirm <id>` clears it. Memories belong to a repo's main checkout, so an agent's worktree shares them. A repo cloned inside a project gets that project's memories as well as its own. Secrets are scrubbed before anything is stored, and everything stays in `~/.pitwall/memory.db` (SQLite, readable only by you).
+
+It works for Claude Code agents pitwall starts and for `claude` typed in a pitwall terminal. Codex gets it too when it supports the session hooks. `[memory]` in the config turns it, or the learning, off and sets how much each layer may hand over.
+
 ## Shortcuts
 
 Every command has a shortcut, and every shortcut can be changed: in **Settings → Shortcuts** click one and press the new keys (Esc cancels, Backspace leaves the command without one), or edit `[keys]` in config.toml:
@@ -313,7 +339,7 @@ hosts = [
 - one of 26 colour themes, cursor style, transparency and blur (a see-through window costs the system some GPU to blend what's behind it, so it has no shadow and turns opaque while another app is in front);
 - your editor, the default agent and whether new agents get a worktree;
 - keeping the computer awake while an agent is working (on by default; `keep_awake`): only idle sleep is held off, so the screen still turns off, and it sleeps a minute after the last agent stops or waits on you. Closing a laptop's lid still sleeps it;
-- a Tiller tab (beta, off by default; `tiller`): the tmux sessions of machines running tillerd, opened as terminal cards over SSH. Add a host by pasting the pairing JSON from tillerd's console, or add this machine;
+- a Tiller tab (beta, off by default; `tiller`): the tmux sessions of machines running tillerd, opened as terminal cards over SSH, or over WebRTC when SSH can't reach the host. Add a host by pasting the pairing JSON from tillerd's console, or add this machine;
 - tabs at the top or bottom;
 - every shortcut (below);
 - snippets: commands you run often, from the command bar or a terminal's right-click menu.
@@ -330,7 +356,7 @@ pitwall-gui (egui + wgpu)    pitwall (terminal UI)    pitwall <cmd> (CLI)    Cla
                        ~/.pitwall/pitwall.sock (msgpack)
                                    │
             pitwall daemon: PTYs and vt100 screens, worktrees, shadow-git snapshots,
-                     approvals, command policy, agent messages, audit log
+               approvals, command policy, agent messages, project memory, audit log
 ```
 
 The daemon owns the terminals; the app keeps a local copy of each screen, fed by the daemon's output, and draws it on the GPU. That's why closing the window never stops an agent.
@@ -345,7 +371,7 @@ scripts/         the app bundle's Info.plist, the Homebrew cask template, macos-
 Makefile         build, install and publish (`make help`)
 ```
 
-`cargo test --workspace` runs 107 tests: the command policy (including compound commands against allow rules), config merging, snapshots (dedupe, diff, revert, undoing a revert), git (hunks, commit, merge), the editor (selection, its Markdown keys and colouring), accepting an agent's work into a real worktree (and into a branch nobody has checked out), a terminal lending its agent a worktree, finding a nested repo, Codex and Claude hook payloads, the file tree, terminal rendering and key encoding, colour emoji, card layout, agent messages, briefs and their steps, Markdown scroll sync, shortcuts, secret redaction, `~/.ssh/config` hosts, agents spotted in remote sessions, and API key encryption.
+`cargo test --workspace` runs 140 tests: the command policy (including compound commands against allow rules), config merging, snapshots (dedupe, diff, revert, undoing a revert), git (hunks, commit, merge), the editor (selection, its Markdown keys and colouring), accepting an agent's work into a real worktree (and into a branch nobody has checked out), a terminal lending its agent a worktree, finding a nested repo, Codex and Claude hook payloads, the file tree, terminal rendering and key encoding, colour emoji, card layout, agent messages, briefs and their steps, Markdown scroll sync, shortcuts, secret redaction, project memory (dedupe, search, handoffs, going stale, what a prompt is handed, reading Claude and Codex transcripts), `~/.ssh/config` hosts, agents spotted in remote sessions, and API key encryption.
 
 ## Releasing
 

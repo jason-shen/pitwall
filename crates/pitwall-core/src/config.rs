@@ -20,6 +20,7 @@ pub struct Config {
     pub ssh: SshConfig,
     pub ops: OpsConfig,
     pub tui: TuiConfig,
+    pub memory: MemoryConfig,
     #[serde(default)]
     pub hosts: Vec<HostConfig>,
 }
@@ -114,6 +115,17 @@ pub struct SshConfig {
     pub connect_timeout_secs: u64,
     pub command_timeout_secs: u64,
     pub accept_unknown_hosts: bool,
+}
+
+#[derive(Deserialize, Serialize, Debug, Clone)]
+pub struct MemoryConfig {
+    pub enabled: bool,
+    pub session_tokens: usize,
+    pub prompt_tokens: usize,
+    pub learn: bool,
+    pub learn_agent: String,
+    pub learn_model: String,
+    pub review: bool,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
@@ -239,6 +251,7 @@ mod tests {
         let c = Config::default();
         assert!(c.agents.contains_key("claude"));
         assert_eq!(c.policy.destructive, Decision::Deny);
+        assert!(c.memory.enabled && c.memory.review);
     }
 
     #[test]

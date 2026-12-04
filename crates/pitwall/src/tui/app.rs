@@ -737,7 +737,8 @@ impl App {
             Push::Ops(_)
             | Push::Message { .. }
             | Push::AskWorktreeName { .. }
-            | Push::WorktreeNamed { .. } => {}
+            | Push::WorktreeNamed { .. }
+            | Push::MemoryChanged { .. } => {}
         }
     }
 

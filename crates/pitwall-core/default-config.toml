@@ -158,3 +158,26 @@ api_key_env = "ANTHROPIC_API_KEY"
 base_url = "https://api.anthropic.com"
 max_steps = 16
 max_output_bytes = 6000
+
+# ── Project memory ───────────────────────────────────────────────────────
+# What agents learn about a project, kept between sessions in
+# ~/.pitwall/memory.db and handed to Claude Code and Codex agents through
+# their hooks. Agents add to it with `pitwall remember` and search it with
+# `pitwall recall`; you manage it in the app's Memory view or `pitwall memory`.
+[memory]
+enabled = true
+# Handed over when a session starts: pinned memories, where the branch left
+# off, and who else is working in the project.
+session_tokens = 1500
+# Memories that match what you type, added to the prompt. Each is added once
+# per session.
+prompt_tokens = 600
+# Read finished sessions for things worth keeping: a small model goes through
+# the transcript when Claude compacts or ends a session, and after long turns.
+learn = true
+# The agent from [agents] that runs it ("claude" runs `claude -p`), and the
+# model it asks for.
+learn_agent = "claude"
+learn_model = "haiku"
+# What it learns waits for you to accept it. Off: it's kept straight away.
+review = true

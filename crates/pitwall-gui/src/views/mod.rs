@@ -15,6 +15,7 @@ mod fileicon;
 mod gitview;
 mod hosts;
 mod keys;
+mod memory;
 mod tiller;
 mod tour;
 
@@ -45,6 +46,14 @@ pub fn style(ctx: &egui::Context) {
 }
 
 pub(crate) enum Action {
+    Remember {
+        root: String,
+        text: String,
+        kind: pitwall_core::proto::MemoryKind,
+        pinned: bool,
+    },
+    EditMemory(i64, pitwall_core::proto::MemoryEdit),
+    ForgetMemory(i64),
     OpenTerm(String),
     OpenFile(String, Option<usize>),
     /// A path clicked in terminal `.0`.
@@ -1043,6 +1052,10 @@ fn project_header(
 /// under AGENTS as well.
 fn project_body(ui: &mut Ui, app: &mut App, root: &str, acts: &mut Vec<Action>) {
     let shells = ordered_ids(app, root);
+    if !root.is_empty() {
+        // For the count of what waits for review on its Memory row.
+        app.memories_of(root);
+    }
     project_rows(ui, app, root, acts);
     if shells.is_empty() {
         ui.label(RichText::new(tr("No terminals yet.")).small().color(MUTED));
@@ -1164,6 +1177,11 @@ fn project_rows(ui: &mut Ui, app: &App, root: &str, acts: &mut Vec<Action>) {
     };
     row(ui, Child::Changes, "±", tr("Changes"), count, acts);
     row(ui, Child::Files, "▤", tr("Files"), None, acts);
+    if !root.is_empty() {
+        let n = memory::to_review(app, root);
+        let right = (n > 0).then(|| (trf!("{n} to review", n = n), AMBER));
+        row(ui, Child::Memory, "◆", tr("Memory"), right, acts);
+    }
     for entry in app.briefs(root) {
         let (path, title) = (entry.path.clone(), entry.title.clone());
         let on = is_shown(app, &item, &Child::File(path.clone()));
@@ -2748,6 +2766,7 @@ fn child_label(app: &App, t: &Target) -> String {
         }
         Child::Changes => tr("Changes").into(),
         Child::Files => tr("Files").into(),
+        Child::Memory => tr("Memory").into(),
         Child::File(p) => {
             let dir = app.item_dir(&t.item);
             p.strip_prefix(&dir).unwrap_or(p).display().to_string()
@@ -3062,7 +3081,7 @@ fn card(
     // An open file keeps its own buffer, so it shows either way: a brief
     // stays visible while an agent beside it fills it in.
     let loaded = app.ctx_task.as_deref() == Some(t.item.as_str());
-    if !loaded && !matches!(t.child, Child::Terminal | Child::File(_)) {
+    if !loaded && !matches!(t.child, Child::Terminal | Child::File(_) | Child::Memory) {
         ui.painter().text(
             body.center(),
             Align2::CENTER_CENTER,
@@ -3097,6 +3116,7 @@ fn card(
             files(&mut child, app, acts);
         }
         Child::File(path) => file_card(ui, app, side, &path, body, &resp, focused, acts),
+        Child::Memory => memory::body(ui, app, side, body, &t.item, acts),
     }
 }
 
@@ -6077,6 +6097,14 @@ fn rel_from_repo(app: &App, f: &str) -> String {
 
 pub(crate) fn apply(app: &mut App, a: Action) {
     match a {
+        Action::Remember {
+            root,
+            text,
+            kind,
+            pinned,
+        } => app.remember(&root, text, kind, pinned),
+        Action::EditMemory(id, e) => app.edit_memory(id, e),
+        Action::ForgetMemory(id) => app.forget_memory(id),
         Action::OpenTerm(id) => app.open_item(&id),
         Action::OpenFile(f, line) => {
             // Diff paths are repo-relative; tree paths are dir-relative.

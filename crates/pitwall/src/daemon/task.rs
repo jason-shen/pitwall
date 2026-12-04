@@ -494,7 +494,7 @@ fn dirs_home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
 
-fn resolve_command(cmd: &str) -> String {
+pub(crate) fn resolve_command(cmd: &str) -> String {
     if cmd == "$SHELL" {
         return std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
     }
@@ -521,19 +521,51 @@ fn resolve_command(cmd: &str) -> String {
 }
 
 /// `--settings` JSON that wires Claude Code's hooks to `pitwall hook claude`.
-fn claude_settings(exe: &Path) -> String {
-    let cmd = format!(
-        "'{}' hook claude",
-        exe.display().to_string().replace('\'', "'\\''")
-    );
-    serde_json::json!({
-        "hooks": {
-            "PreToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": cmd, "timeout": 600 }] }],
-            "Stop": [{ "hooks": [{ "type": "command", "command": cmd, "timeout": 30 }] }],
-            "Notification": [{ "hooks": [{ "type": "command", "command": cmd, "timeout": 30 }] }],
+/// With memory, also the events that hand over and learn memories.
+fn claude_settings(exe: &Path, memory: bool) -> String {
+    let cmd = hook_command(exe, "claude");
+    let on = |timeout: u32| serde_json::json!([{ "hooks": [{ "type": "command", "command": cmd, "timeout": timeout }] }]);
+    let mut hooks = serde_json::json!({
+        "PreToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": cmd, "timeout": 600 }] }],
+        "Stop": on(30),
+        "Notification": on(30),
+    });
+    if memory {
+        for (event, timeout) in MEMORY_EVENTS {
+            hooks[event] = on(timeout);
         }
-    })
-    .to_string()
+    }
+    serde_json::json!({ "hooks": hooks }).to_string()
+}
+
+/// The hooks that hand memories to an agent and learn from it. The daemon
+/// answers the slow part (learning) after replying, so these stay short.
+const MEMORY_EVENTS: [(&str, u32); 4] = [
+    ("SessionStart", 15),
+    ("UserPromptSubmit", 10),
+    ("PreCompact", 10),
+    ("SessionEnd", 10),
+];
+
+/// `--settings` for a `claude` typed in a pitwall terminal: memory only.
+/// Its commands and status are the terminal's, which pitwall doesn't police.
+pub fn memory_settings(exe: &Path) -> String {
+    let cmd = hook_command(exe, "memory");
+    let mut hooks = serde_json::Map::new();
+    for (event, timeout) in MEMORY_EVENTS.into_iter().chain([("Stop", 10)]) {
+        hooks.insert(
+            event.into(),
+            serde_json::json!([{ "hooks": [{ "type": "command", "command": cmd, "timeout": timeout }] }]),
+        );
+    }
+    serde_json::json!({ "hooks": hooks }).to_string()
+}
+
+fn hook_command(exe: &Path, kind: &str) -> String {
+    format!(
+        "'{}' hook {kind}",
+        exe.display().to_string().replace('\'', "'\\''")
+    )
 }
 
 /// Whether this Codex starts with these hooks. An older or newer Codex that
@@ -545,7 +577,8 @@ fn codex_accepts(program: &str, hooks: &[String]) -> bool {
     use std::sync::{Mutex, OnceLock};
     static SEEN: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
     let seen = SEEN.get_or_init(Default::default);
-    if let Some(ok) = seen.lock().unwrap().get(program) {
+    let key = format!("{program}\0{}", hooks.join("\0"));
+    if let Some(ok) = seen.lock().unwrap().get(&key) {
         return *ok;
     }
     let mut c = Command::new(program);
@@ -576,23 +609,27 @@ fn codex_accepts(program: &str, hooks: &[String]) -> bool {
             }
         })
         .unwrap_or(false);
-    seen.lock().unwrap().insert(program.to_string(), ok);
+    seen.lock().unwrap().insert(key, ok);
     ok
 }
 
 /// `-c` overrides that point Codex's hooks at pitwall.
-fn codex_hooks(exe: &Path) -> Vec<String> {
-    let cmd = format!(
-        "'{}' hook claude",
-        exe.display().to_string().replace('\'', "'\\''")
-    );
+fn codex_hooks(exe: &Path, memory: bool) -> Vec<String> {
     // A JSON string is a valid TOML basic string.
-    let cmd = serde_json::to_string(&cmd).unwrap_or_default();
-    vec![
+    let cmd = serde_json::to_string(&hook_command(exe, "claude")).unwrap_or_default();
+    let mut v = vec![
         format!("hooks.PreToolUse=[{{matcher=\".*\", hooks=[{{type=\"command\", command={cmd}, timeout=600}}]}}]"),
         format!("hooks.PermissionRequest=[{{matcher=\".*\", hooks=[{{type=\"command\", command={cmd}, timeout=30}}]}}]"),
         format!("hooks.Stop=[{{hooks=[{{type=\"command\", command={cmd}, timeout=30}}]}}]"),
-    ]
+    ];
+    if memory {
+        for (event, timeout) in &MEMORY_EVENTS[..2] {
+            v.push(format!(
+                "hooks.{event}=[{{hooks=[{{type=\"command\", command={cmd}, timeout={timeout}}}]}}]"
+            ));
+        }
+    }
+    v
 }
 
 /// Where a task runs.
@@ -998,7 +1035,7 @@ impl Task {
         }
         if agent_cfg.hooks.as_deref() == Some("claude") {
             cmd.arg("--settings");
-            cmd.arg(claude_settings(&exe));
+            cmd.arg(claude_settings(&exe, cfg.memory.enabled));
             // So it knows the other agents are there and how to reach them.
             cmd.arg("--append-system-prompt");
             cmd.arg(pitwall_core::agents::GUIDE);
@@ -1006,8 +1043,15 @@ impl Task {
         if agent_cfg.hooks.as_deref() == Some("codex") {
             // Codex's hooks speak Claude's format, so the same bridge serves
             // both. Codex asks you once to trust a hook it hasn't seen.
-            let hooks = codex_hooks(&exe);
-            if codex_accepts(&program, &hooks) {
+            // A Codex that doesn't know the memory events still gets the
+            // policy hooks.
+            let hooks = Some(codex_hooks(&exe, cfg.memory.enabled))
+                .filter(|h| codex_accepts(&program, h))
+                .or_else(|| {
+                    Some(codex_hooks(&exe, false))
+                        .filter(|h| cfg.memory.enabled && codex_accepts(&program, h))
+                });
+            if let Some(hooks) = hooks {
                 for c in hooks {
                     cmd.arg("-c");
                     cmd.arg(c);
@@ -1771,7 +1815,7 @@ mod tests {
     #[test]
     fn codex_hook_overrides_are_valid_toml() {
         let exe = std::path::Path::new("/Applications/It's Here/pitwall");
-        for c in super::codex_hooks(exe) {
+        for c in super::codex_hooks(exe, true) {
             let (key, value) = c.split_once('=').unwrap();
             let doc: toml::Table =
                 toml::from_str(&format!("v = {value}")).unwrap_or_else(|e| panic!("{c}: {e}"));
@@ -1782,6 +1826,47 @@ mod tests {
                 Some("'/Applications/It'\\''s Here/pitwall' hook claude")
             );
         }
+    }
+
+    #[test]
+    fn memory_hooks_ride_along_only_when_on() {
+        let exe = std::path::Path::new("/bin/pitwall");
+        let events = |json: String| -> Vec<String> {
+            let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+            let mut k: Vec<String> = v["hooks"].as_object().unwrap().keys().cloned().collect();
+            k.sort();
+            k
+        };
+        assert_eq!(
+            events(super::claude_settings(exe, false)),
+            ["Notification", "PreToolUse", "Stop"]
+        );
+        assert_eq!(
+            events(super::claude_settings(exe, true)),
+            [
+                "Notification",
+                "PreCompact",
+                "PreToolUse",
+                "SessionEnd",
+                "SessionStart",
+                "Stop",
+                "UserPromptSubmit"
+            ]
+        );
+        let typed = super::memory_settings(exe);
+        assert_eq!(
+            events(typed.clone()),
+            [
+                "PreCompact",
+                "SessionEnd",
+                "SessionStart",
+                "Stop",
+                "UserPromptSubmit"
+            ]
+        );
+        assert!(typed.contains("hook memory") && !typed.contains("hook claude"));
+        assert_eq!(super::codex_hooks(exe, false).len(), 3);
+        assert_eq!(super::codex_hooks(exe, true).len(), 5);
     }
 
     #[test]

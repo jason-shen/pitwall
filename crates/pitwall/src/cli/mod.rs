@@ -13,14 +13,14 @@ use anyhow::{anyhow, bail, Context, Result};
 use pitwall_core::client::Client;
 use pitwall_core::config::{Config, DEFAULT_TOML};
 use pitwall_core::proto::{
-    ApprovalSource, Decision, HookRequest, HostResult, NewTask, OpsEvent, Push, Request, Response,
-    TaskInfo, TaskStatus, Tier,
+    ApprovalSource, Decision, HookRequest, HostResult, Memory, MemoryDraft, MemoryEdit, MemoryKind,
+    MemoryStatus, NewTask, OpsEvent, Push, Request, Response, TaskInfo, TaskStatus, Tier,
 };
 use pitwall_core::{now_unix, paths, policy};
 use tokio::io::AsyncBufReadExt;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::Cmd;
+use crate::{Cmd, MemoryCmd};
 
 /// Connect to the daemon, starting it if needed.
 pub async fn connect() -> Result<(Client, UnboundedReceiver<Push>)> {
@@ -99,8 +99,10 @@ pub fn classify(cmd: &str) -> Result<()> {
 }
 
 /// Agent hook bridge. Never fails loudly: if the daemon is unreachable, exit 0 with no opinion.
+/// `claude` is the full set for agents pitwall starts; `memory` only hands
+/// over and learns memories, for a `claude` typed in a terminal.
 pub async fn hook(kind: &str) -> Result<()> {
-    if kind != "claude" {
+    if kind != "claude" && kind != "memory" {
         bail!("unknown hook kind `{kind}`");
     }
     let mut input = String::new();
@@ -113,6 +115,14 @@ pub async fn hook(kind: &str) -> Result<()> {
                 .map(String::from)
         })
         .unwrap_or_default();
+    let memory_event = matches!(
+        event.as_str(),
+        "SessionStart" | "UserPromptSubmit" | "PreCompact" | "SessionEnd"
+    );
+    // The headless run that learns from transcripts: nothing to hand it.
+    if std::env::var_os("PITWALL_MEMORY_OFF").is_some() && (memory_event || kind == "memory") {
+        return Ok(());
+    }
 
     let Ok(Ok((client, _))) =
         tokio::time::timeout(Duration::from_secs(2), Client::connect(&paths::socket())).await
@@ -122,12 +132,29 @@ pub async fn hook(kind: &str) -> Result<()> {
     let req = Request::Hook(HookRequest {
         task_id: std::env::var("PITWALL_TASK_ID").ok(),
         payload: input,
+        memory_only: kind == "memory",
     });
-    let Ok(Ok(Response::Hook(reply))) =
-        tokio::time::timeout(Duration::from_secs(590), client.call(req)).await
-    else {
+    // A prompt waits on this; an approval can wait minutes.
+    let wait = if memory_event || kind == "memory" {
+        Duration::from_secs(8)
+    } else {
+        Duration::from_secs(590)
+    };
+    let Ok(Ok(Response::Hook(reply))) = tokio::time::timeout(wait, client.call(req)).await else {
         return Ok(());
     };
+    if matches!(event.as_str(), "SessionStart" | "UserPromptSubmit") {
+        if let Some(c) = reply.context.filter(|c| !c.trim().is_empty()) {
+            let out = serde_json::json!({
+                "hookSpecificOutput": {
+                    "hookEventName": event,
+                    "additionalContext": c,
+                }
+            });
+            println!("{out}");
+        }
+        return Ok(());
+    }
     if event == "PreToolUse" {
         if let Some(d) = reply.decision {
             let out = serde_json::json!({
@@ -709,6 +736,56 @@ pub async fn dispatch(cmd: Cmd) -> Result<()> {
         Cmd::Ask { question, hosts } => {
             return ask(client, pushes, question.join(" "), hosts).await
         }
+        Cmd::Remember {
+            kind,
+            paths,
+            pin,
+            global,
+            text,
+        } => {
+            let kind = MemoryKind::parse(&kind).ok_or_else(|| {
+                anyhow!("--kind is one of decision, convention, gotcha, fact, note, handoff")
+            })?;
+            let draft = MemoryDraft {
+                dir: std::env::current_dir()?.display().to_string(),
+                kind,
+                text: text.join(" "),
+                paths,
+                pinned: pin,
+                global,
+                source: memory_source(),
+            };
+            let Response::Text(t) = client.call(Request::Remember(draft)).await? else {
+                bail!("unexpected reply")
+            };
+            println!("{t}");
+        }
+        Cmd::Recall {
+            limit,
+            all,
+            json,
+            query,
+        } => {
+            let query = query.join(" ");
+            let list = memories(&client, Some(query.clone()), all, limit).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&list)?);
+            } else if list.is_empty() {
+                println!("nothing remembered about that here");
+            } else {
+                print_memories(&list);
+            }
+        }
+        Cmd::Memory { cmd } => {
+            memory(
+                &client,
+                cmd.unwrap_or(MemoryCmd::List {
+                    all: false,
+                    json: false,
+                }),
+            )
+            .await?
+        }
         Cmd::Daemon
         | Cmd::Stop
         | Cmd::Init { .. }
@@ -721,6 +798,164 @@ pub async fn dispatch(cmd: Cmd) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Who's writing: an agent, or you. In a pitwall terminal only the daemon
+/// knows whether its task is an agent.
+fn memory_source() -> String {
+    let task = std::env::var("PITWALL_TASK_ID")
+        .ok()
+        .filter(|s| !s.is_empty());
+    if std::env::var_os("CLAUDECODE").is_some() {
+        return format!("agent {}", task.as_deref().unwrap_or("claude"));
+    }
+    match task {
+        Some(id) => format!("task:{id}"),
+        None => "you".into(),
+    }
+}
+
+async fn memories(
+    client: &Client,
+    query: Option<String>,
+    all: bool,
+    limit: usize,
+) -> Result<Vec<Memory>> {
+    let req = Request::Memories {
+        dir: std::env::current_dir()?.display().to_string(),
+        query,
+        all,
+        limit,
+    };
+    let Response::Memories(list) = client.call(req).await? else {
+        bail!("unexpected reply")
+    };
+    Ok(list)
+}
+
+async fn memory(client: &Client, cmd: MemoryCmd) -> Result<()> {
+    let edit = |id: i64, e: MemoryEdit| Request::EditMemory { id, edit: e };
+    let status = |s| MemoryEdit {
+        status: Some(s),
+        ..Default::default()
+    };
+    match cmd {
+        MemoryCmd::List { all, json } => {
+            let list = memories(client, None, all, 0).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&list)?);
+            } else if list.is_empty() {
+                println!(
+                    "nothing remembered for this project yet: agents add to it with                      `pitwall remember`, and it learns from their sessions"
+                );
+            } else {
+                print_memories(&list);
+            }
+        }
+        MemoryCmd::Review => {
+            let list: Vec<Memory> = memories(client, None, true, 0)
+                .await?
+                .into_iter()
+                .filter(|m| m.status == MemoryStatus::Candidate)
+                .collect();
+            if list.is_empty() {
+                println!("nothing waiting for review");
+            } else {
+                print_memories(&list);
+                println!("  → pitwall memory accept <id>… | pitwall memory reject <id>…");
+            }
+        }
+        MemoryCmd::Accept { ids } => {
+            for id in ids {
+                client.call(edit(id, status(MemoryStatus::Active))).await?;
+                println!("kept #{id}");
+            }
+        }
+        MemoryCmd::Archive { ids } => {
+            for id in ids {
+                client
+                    .call(edit(id, status(MemoryStatus::Archived)))
+                    .await?;
+                println!("archived #{id}");
+            }
+        }
+        MemoryCmd::Reject { ids } | MemoryCmd::Forget { ids } => {
+            for id in ids {
+                client.call(Request::ForgetMemory { id }).await?;
+                println!("forgot #{id}");
+            }
+        }
+        MemoryCmd::Pin { id } | MemoryCmd::Unpin { id } => {
+            let on = matches!(cmd, MemoryCmd::Pin { .. });
+            let e = MemoryEdit {
+                pinned: Some(on),
+                ..Default::default()
+            };
+            client.call(edit(id, e)).await?;
+            println!("{} #{id}", if on { "pinned" } else { "unpinned" });
+        }
+        MemoryCmd::Edit { id, text } => {
+            let e = MemoryEdit {
+                text: Some(text.join(" ")),
+                ..Default::default()
+            };
+            client.call(edit(id, e)).await?;
+            println!("rewrote #{id}");
+        }
+        MemoryCmd::Confirm { id } => {
+            let e = MemoryEdit {
+                confirm: true,
+                ..Default::default()
+            };
+            client.call(edit(id, e)).await?;
+            println!("#{id} checked against the project as it is now");
+        }
+    }
+    Ok(())
+}
+
+fn print_memories(list: &[Memory]) {
+    for m in list {
+        let mut lines = m.text.trim().lines();
+        println!(
+            "\x1b[1m#{:<5}\x1b[0m \x1b[35m{:<10}\x1b[0m {}",
+            m.id,
+            m.kind.label(),
+            lines.next().unwrap_or("")
+        );
+        for l in lines {
+            println!("{:17}{l}", "");
+        }
+        let mut meta = vec![];
+        if !m.paths.is_empty() {
+            meta.push(m.paths.join(", "));
+        }
+        if let Some(b) = &m.branch {
+            meta.push(format!("branch {b}"));
+        }
+        if m.project.is_empty() {
+            meta.push("all projects".into());
+        }
+        meta.push(m.source.clone());
+        meta.push(format!("{} ago", ago(m.updated)));
+        let mut tags = vec![];
+        if m.pinned {
+            tags.push("\x1b[36mpinned\x1b[0m");
+        }
+        match m.status {
+            MemoryStatus::Candidate => tags.push("\x1b[33mto review\x1b[0m"),
+            MemoryStatus::Archived => tags.push("archived"),
+            MemoryStatus::Active => {}
+        }
+        if m.stale {
+            tags.push("\x1b[33mpossibly out of date\x1b[0m");
+        }
+        let tags = tags
+            .iter()
+            .map(|t| format!(" {t}"))
+            .collect::<String>();
+        println!("{:17}\x1b[90m{}\x1b[0m{tags}", "", meta.join(" · "));
+    }
 }
 
 async fn ask(

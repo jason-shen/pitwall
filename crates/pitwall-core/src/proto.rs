@@ -220,13 +220,147 @@ pub struct HookRequest {
     pub task_id: Option<String>,
     /// Raw hook JSON from Claude Code's stdin.
     pub payload: String,
+    /// From a `claude` typed in a terminal (`pitwall hook memory`): only
+    /// memory is handled. The task is the terminal, not the agent, so its
+    /// status and policy aren't this hook's to touch.
+    #[serde(default)]
+    pub memory_only: bool,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct HookReply {
     /// None = no opinion, let the agent's normal permission flow run.
     pub decision: Option<Decision>,
     pub reason: String,
+    /// Added to the agent's context (SessionStart, UserPromptSubmit).
+    #[serde(default)]
+    pub context: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum MemoryKind {
+    /// A choice that was made, and why.
+    Decision,
+    /// How things are done here.
+    Convention,
+    /// A trap someone fell into.
+    Gotcha,
+    Fact,
+    /// Where work on a branch left off. One per branch, replaced each time.
+    Handoff,
+    Note,
+}
+
+impl MemoryKind {
+    pub const ALL: [MemoryKind; 6] = [
+        MemoryKind::Decision,
+        MemoryKind::Convention,
+        MemoryKind::Gotcha,
+        MemoryKind::Fact,
+        MemoryKind::Handoff,
+        MemoryKind::Note,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            MemoryKind::Decision => "decision",
+            MemoryKind::Convention => "convention",
+            MemoryKind::Gotcha => "gotcha",
+            MemoryKind::Fact => "fact",
+            MemoryKind::Handoff => "handoff",
+            MemoryKind::Note => "note",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<MemoryKind> {
+        let s = s.trim().to_ascii_lowercase();
+        MemoryKind::ALL.into_iter().find(|k| k.label() == s)
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum MemoryStatus {
+    Active,
+    /// Learned from a session, waiting for you to accept it.
+    Candidate,
+    Archived,
+}
+
+impl MemoryStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            MemoryStatus::Active => "active",
+            MemoryStatus::Candidate => "candidate",
+            MemoryStatus::Archived => "archived",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<MemoryStatus> {
+        match s {
+            "active" => Some(MemoryStatus::Active),
+            "candidate" => Some(MemoryStatus::Candidate),
+            "archived" => Some(MemoryStatus::Archived),
+            _ => None,
+        }
+    }
+}
+
+/// Something learned about a project, kept between sessions.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Memory {
+    pub id: i64,
+    /// The folder it belongs to (a repo's main checkout), or "" for every
+    /// project.
+    pub project: String,
+    pub kind: MemoryKind,
+    pub text: String,
+    /// Files and folders it's about, relative to the project.
+    pub paths: Vec<String>,
+    /// Only for work on this branch.
+    pub branch: Option<String>,
+    /// Handed to every session, not only when it matches.
+    pub pinned: bool,
+    pub status: MemoryStatus,
+    /// Who wrote it: "you", "agent <id>", "learned from <session>".
+    pub source: String,
+    /// Its files changed since it was written, so it may be out of date.
+    pub stale: bool,
+    pub created: i64,
+    pub updated: i64,
+    /// When an agent was last handed it.
+    pub last_used: i64,
+    pub uses: u32,
+}
+
+/// A memory to keep.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct MemoryDraft {
+    /// Where it was written from: the project is the repo this is in.
+    pub dir: String,
+    pub kind: MemoryKind,
+    pub text: String,
+    /// Relative to `dir`, or absolute.
+    pub paths: Vec<String>,
+    pub pinned: bool,
+    /// Every project, not only this one.
+    pub global: bool,
+    pub source: String,
+}
+
+/// Changes to a memory; None leaves that part alone.
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct MemoryEdit {
+    pub text: Option<String>,
+    pub kind: Option<MemoryKind>,
+    pub paths: Option<Vec<String>>,
+    pub pinned: Option<bool>,
+    pub status: Option<MemoryStatus>,
+    /// Still true as it stands: no longer stale, checked against the
+    /// project as it is now.
+    #[serde(default)]
+    pub confirm: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -414,6 +548,25 @@ pub enum Request {
         question: String,
         selector: Option<String>,
     },
+
+    /// Memories for the project `dir` is in, and those for every project.
+    /// With a query, the best matches first; without, every active one, and
+    /// with `all` the ones waiting for review and archived too.
+    Memories {
+        dir: String,
+        query: Option<String>,
+        all: bool,
+        limit: usize,
+    },
+    /// Answers `Memory`, which may be an existing one it repeats.
+    Remember(MemoryDraft),
+    EditMemory {
+        id: i64,
+        edit: MemoryEdit,
+    },
+    ForgetMemory {
+        id: i64,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -447,6 +600,8 @@ pub enum Response {
     OpsStarted {
         session: u64,
     },
+    Memories(Vec<Memory>),
+    Memory(Memory),
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -495,6 +650,10 @@ pub enum Push {
     /// Answered, from this window or another, or given up on.
     WorktreeNamed {
         id: String,
+    },
+    /// A project's memories changed ("" for the ones every project shares).
+    MemoryChanged {
+        project: String,
     },
 }
 

@@ -124,6 +124,11 @@ It is told the message came from you and how to answer.
 - `pitwall wait <id>` blocks until it finishes its turn (`--timeout <secs>`, default 600).
 - `pitwall brief` lists the steps of the brief you were handed, if any; `pitwall brief tick <n>` \
 marks step n done.
+- `pitwall recall \"<words>\"` searches what earlier sessions learned about this project. \
+`pitwall remember \"<one fact>\" [--kind decision|convention|gotcha|fact] [--path <file>]` keeps \
+something a later session should know: a decision and why, a convention, a trap you fell into \
+and the way out. Not what the code, README or git history already say, and never secrets. \
+Memories that match the prompt are handed to you as <pitwall-memory> notes.
 A message from another agent arrives in your prompt as `[message from agent <id>; reply with: ...] <text>`. \
 Answer it with `pitwall tell <id> \"...\"` once you have something to say. Only message other agents \
 when the work calls for it: to hand something off, ask for something only they know, or report back.

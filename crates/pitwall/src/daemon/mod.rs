@@ -5,6 +5,7 @@ pub mod audit;
 mod awake;
 pub mod fleet;
 pub mod hook;
+pub mod memory;
 pub mod ops;
 pub mod redact;
 pub mod server;
@@ -56,11 +57,25 @@ pub struct Daemon {
     namers: Mutex<BTreeMap<u64, mpsc::UnboundedSender<ServerFrame>>>,
     /// Terminals waiting for a branch name, by id.
     naming: Mutex<HashMap<String, oneshot::Sender<Option<String>>>>,
+    /// Project memory; None when it's turned off or its database won't open.
+    pub memory: Option<Arc<memory::Keeper>>,
 }
 
 impl Daemon {
     fn new(cfg: Config, snap_tx: mpsc::UnboundedSender<String>) -> Daemon {
         let (events, _) = broadcast::channel(4096);
+        // Agents work on without it rather than the daemon not starting.
+        let memory = cfg
+            .memory
+            .enabled
+            .then(|| match memory::Store::open(&paths::memory_db()) {
+                Ok(s) => Some(Arc::new(memory::Keeper::new(s))),
+                Err(e) => {
+                    tracing::warn!("project memory is off: {e:#}");
+                    None
+                }
+            })
+            .flatten();
         Daemon {
             cfg,
             tasks: Mutex::new(BTreeMap::new()),
@@ -76,6 +91,7 @@ impl Daemon {
             unrestored: Mutex::new(vec![]),
             namers: Default::default(),
             naming: Default::default(),
+            memory,
         }
     }
 

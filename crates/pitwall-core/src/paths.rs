@@ -70,6 +70,14 @@ pub fn shell_init() -> PathBuf {
 pub fn snapshots() -> PathBuf {
     home().join("snapshots")
 }
+pub fn memory_db() -> PathBuf {
+    home().join("memory.db")
+}
+/// Where sessions that learn from transcripts run, so they don't show up
+/// among a project's own Claude sessions.
+pub fn memory_runs() -> PathBuf {
+    home().join("memory-runs")
+}
 pub fn audit_log() -> PathBuf {
     home().join("audit.jsonl")
 }

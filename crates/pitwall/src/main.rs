@@ -110,6 +110,43 @@ enum Cmd {
     /// How agents work together in pitwall (what Claude Code agents are told).
     Guide,
 
+    /// Keep something a later session should know about this project and
+    /// couldn't see from the code: `pitwall remember "staging resets nightly"`.
+    Remember {
+        /// decision, convention, gotcha, fact, note, or handoff (where work
+        /// on this branch stands).
+        #[arg(long, short, default_value = "fact")]
+        kind: String,
+        /// A file or folder it's about; repeat for more. When they change,
+        /// it's marked as possibly out of date.
+        #[arg(long = "path", short = 'p')]
+        paths: Vec<String>,
+        /// Hand it to every session, not only when it matches.
+        #[arg(long)]
+        pin: bool,
+        /// For every project, not only this one.
+        #[arg(long)]
+        global: bool,
+        #[arg(required = true)]
+        text: Vec<String>,
+    },
+    /// Search what earlier sessions learned about this project.
+    Recall {
+        #[arg(short = 'n', long, default_value_t = 8)]
+        limit: usize,
+        /// Suggestions waiting for review and archived ones too.
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        json: bool,
+        query: Vec<String>,
+    },
+    /// This project's memory: list it, review what was learned, pin, edit, forget.
+    Memory {
+        #[command(subcommand)]
+        cmd: Option<MemoryCmd>,
+    },
+
     /// Kill a task's process (keeps worktree and snapshots).
     Kill { id: String },
     /// Remove a task. --prune also deletes its worktree and snapshots, and its branch if it's merged.
@@ -206,6 +243,51 @@ enum Cmd {
         program: String,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum MemoryCmd {
+    /// Every memory for this project (the default).
+    List {
+        /// Suggestions waiting for review and archived ones too.
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// What sessions taught it that waits for you.
+    Review,
+    /// Keep these suggestions.
+    Accept {
+        #[arg(required = true)]
+        ids: Vec<i64>,
+    },
+    /// Throw these suggestions away.
+    Reject {
+        #[arg(required = true)]
+        ids: Vec<i64>,
+    },
+    /// Hand it to every session.
+    Pin { id: i64 },
+    Unpin { id: i64 },
+    /// Rewrite it.
+    Edit {
+        id: i64,
+        #[arg(required = true)]
+        text: Vec<String>,
+    },
+    /// Still true as it stands: no longer marked as possibly out of date.
+    Confirm { id: i64 },
+    /// Kept, but no longer handed to agents.
+    Archive {
+        #[arg(required = true)]
+        ids: Vec<i64>,
+    },
+    /// Delete these.
+    Forget {
+        #[arg(required = true)]
+        ids: Vec<i64>,
     },
 }
 

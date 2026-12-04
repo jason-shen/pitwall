@@ -4,7 +4,11 @@
 //!   need approval wait in pitwall's inbox (or defer to Claude's own prompt).
 //! * Stop        → the agent finished its turn: mark idle.
 //! * Notification→ the agent is asking for something: mark waiting.
+//! * SessionStart, UserPromptSubmit → hand it the project's memory.
+//! * Stop, PreCompact, SessionEnd → learn from its transcript, when enough
+//!   is new (in the background).
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,10 +16,11 @@ use pitwall_core::policy;
 use pitwall_core::proto::{ApprovalSource, Decision, HookReply, HookRequest, TaskStatus, Tier};
 use serde_json::Value;
 
-use super::Daemon;
+use super::{memory, Daemon};
 
 fn none() -> HookReply {
     HookReply {
+        context: None,
         decision: None,
         reason: String::new(),
     }
@@ -88,6 +93,9 @@ pub async fn handle(d: &Arc<Daemon>, req: HookRequest) -> HookReply {
         .and_then(Value::as_str)
         .unwrap_or("");
     let task = req.task_id.as_deref().and_then(|id| d.task(id).ok());
+    if req.memory_only {
+        return remember(d, req.task_id.as_deref(), event, &payload).await;
+    }
 
     match event {
         "Stop" => {
@@ -98,7 +106,10 @@ pub async fn handle(d: &Arc<Daemon>, req: HookRequest) -> HookReply {
                     d.snapshot(t, "turn ended".into()).await;
                 }
             }
-            none()
+            remember(d, req.task_id.as_deref(), event, &payload).await
+        }
+        "SessionStart" | "UserPromptSubmit" | "PreCompact" | "SessionEnd" => {
+            remember(d, req.task_id.as_deref(), event, &payload).await
         }
         "Notification" => {
             if let Some(t) = &task {
@@ -133,6 +144,69 @@ pub async fn handle(d: &Arc<Daemon>, req: HookRequest) -> HookReply {
             none()
         }
         "PreToolUse" => pre_tool(d, task, &payload).await,
+        _ => none(),
+    }
+}
+
+/// Memory's part in a hook: what to hand the agent, and learning from its
+/// transcript once enough of it is new.
+async fn remember(d: &Arc<Daemon>, task: Option<&str>, event: &str, payload: &Value) -> HookReply {
+    let Some(k) = d.memory.clone() else {
+        return none();
+    };
+    let s = |key: &str| {
+        payload
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let cwd = match s("cwd") {
+        c if !c.is_empty() => PathBuf::from(c),
+        _ => match task.and_then(|id| d.task(id).ok()) {
+            Some(t) => t.cwd.clone(),
+            None => return none(),
+        },
+    };
+    // Codex may not name its session; the terminal or agent stands in.
+    let session = match s("session_id") {
+        id if !id.is_empty() => id,
+        _ => task.unwrap_or_default().to_string(),
+    };
+    match event {
+        "SessionStart" => {
+            if matches!(s("source").as_str(), "compact" | "clear") {
+                k.forget_seen(&session);
+            }
+            let (d2, me) = (d.clone(), task.map(String::from));
+            let (cwd2, session2) = (cwd.clone(), session.clone());
+            let context = tokio::task::spawn_blocking(move || {
+                let k = d2.memory.clone()?;
+                memory::session_context(&d2, &k, &cwd2, me.as_deref(), &session2)
+            })
+            .await
+            .ok()
+            .flatten();
+            // For the next session: whether these memories' files changed.
+            let project = memory::project_of(&cwd);
+            tokio::task::spawn_blocking(move || k.store.check_stale(&project));
+            HookReply { context, ..none() }
+        }
+        "UserPromptSubmit" => {
+            let (d2, prompt) = (d.clone(), s("prompt"));
+            let context = tokio::task::spawn_blocking(move || {
+                let k = d2.memory.clone()?;
+                memory::prompt_context(&d2, &k, &cwd, &prompt, &session)
+            })
+            .await
+            .ok()
+            .flatten();
+            HookReply { context, ..none() }
+        }
+        "Stop" | "PreCompact" | "SessionEnd" => {
+            memory::learn::maybe_learn(d, task, payload, event);
+            none()
+        }
         _ => none(),
     }
 }
@@ -186,6 +260,7 @@ async fn pre_tool(
         .as_ref()
         .is_some_and(|t| t.auto.load(std::sync::atomic::Ordering::Relaxed));
     let auto_yes = || HookReply {
+        context: None,
         decision: Some(Decision::Allow),
         reason: "pitwall auto mode".into(),
     };
@@ -209,6 +284,7 @@ async fn pre_tool(
                 || c.reason.starts_with("rule")
             {
                 HookReply {
+                    context: None,
                     decision: Some(Decision::Allow),
                     reason: format!("pitwall: {}", c.reason),
                 }
@@ -219,6 +295,7 @@ async fn pre_tool(
         Decision::Deny => {
             log("denied");
             HookReply {
+                context: None,
                 decision: Some(Decision::Deny),
                 reason: format!(
                     "Blocked by pitwall policy ({} command: {}). Do not try to work around this; ask the user or find a safer approach.",
@@ -235,6 +312,7 @@ async fn pre_tool(
             if d.cfg.hooks.mode != "queue" || task.is_none() {
                 log("deferred to agent prompt");
                 return HookReply {
+                    context: None,
                     decision: Some(Decision::Ask),
                     reason: format!("pitwall: {} ({})", c.tier.label(), c.reason),
                 };
@@ -252,6 +330,7 @@ async fn pre_tool(
                 Some(true) => {
                     log("approved in pitwall");
                     HookReply {
+                        context: None,
                         decision: Some(Decision::Allow),
                         reason: "approved in pitwall".into(),
                     }
@@ -259,6 +338,7 @@ async fn pre_tool(
                 Some(false) => {
                     log("denied in pitwall");
                     HookReply {
+                        context: None,
                         decision: Some(Decision::Deny),
                         reason: "The user denied this command in pitwall. Ask them how to proceed."
                             .into(),
@@ -267,6 +347,7 @@ async fn pre_tool(
                 None => {
                     log("approval timed out; deferred to agent prompt");
                     HookReply {
+                        context: None,
                         decision: Some(Decision::Ask),
                         reason: "pitwall approval timed out".into(),
                     }

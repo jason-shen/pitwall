@@ -8,13 +8,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
-use pitwall_core::proto::{ClientFrame, Push, Request, Response, ServerFrame};
+use pitwall_core::proto::{
+    ClientFrame, Memory, MemoryKind, MemoryStatus, Push, Request, Response, ServerFrame,
+};
 use pitwall_core::{hosts, paths, policy, wire};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
 
-use super::{fleet, hook, ops, Daemon};
+use super::{fleet, hook, memory, ops, redact, Daemon};
 
 pub async fn serve(d: Arc<Daemon>, sock: &Path) -> Result<()> {
     let listener = UnixListener::bind(sock)?;
@@ -456,6 +458,143 @@ async fn handle(d: &Arc<Daemon>, conn: &Arc<Conn>, req: Request) -> Result<Respo
             let session = ops::start(d.clone(), question, selector)?;
             Response::OpsStarted { session }
         }
+
+        Request::Memories {
+            dir,
+            query,
+            all,
+            limit,
+        } => {
+            let k = keeper(d)?;
+            let dir = paths::expand(&dir);
+            let project = memory::project_of(&dir);
+            let (k2, p2) = (k.clone(), project.clone());
+            let list = tokio::task::spawn_blocking(move || -> Result<Vec<Memory>> {
+                let sc = memory::scopes(&p2);
+                let statuses: &[MemoryStatus] = if all {
+                    &[
+                        MemoryStatus::Active,
+                        MemoryStatus::Candidate,
+                        MemoryStatus::Archived,
+                    ]
+                } else {
+                    &[MemoryStatus::Active]
+                };
+                let limit = if limit == 0 { 500 } else { limit.min(5000) };
+                Ok(
+                    match query.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+                        Some(q) => {
+                            let v: Vec<Memory> = k2
+                                .store
+                                .search(&sc, q, limit, statuses)?
+                                .into_iter()
+                                .map(|h| h.memory)
+                                .collect();
+                            let ids: Vec<i64> = v.iter().map(|m| m.id).collect();
+                            k2.store.touch(&ids)?;
+                            v
+                        }
+                        None => {
+                            let mut v = k2.store.list(&sc, statuses)?;
+                            v.truncate(limit);
+                            v
+                        }
+                    },
+                )
+            })
+            .await??;
+            tokio::task::spawn_blocking(move || k.store.check_stale(&project));
+            Response::Memories(list)
+        }
+        Request::Remember(draft) => {
+            let k = keeper(d)?;
+            // From a pitwall terminal the CLI can't tell you from an agent
+            // you started in it; the daemon knows which the task is.
+            let source = match draft.source.strip_prefix("task:") {
+                Some(id) => match d.task(id) {
+                    Ok(t) if t.agent != "shell" => format!("agent {id}"),
+                    _ => "you".to_string(),
+                },
+                None => draft.source.clone(),
+            };
+            let (text, project) =
+                tokio::task::spawn_blocking(move || -> Result<(String, String)> {
+                    let dir = paths::expand(&draft.dir);
+                    let project = memory::project_of(&dir);
+                    let branch = if draft.kind == MemoryKind::Handoff {
+                        Some(pitwall_core::git::current_branch(&dir).ok_or_else(|| {
+                            anyhow!(
+                                "a handoff is for a branch, and {} isn't on one",
+                                dir.display()
+                            )
+                        })?)
+                    } else {
+                        None
+                    };
+                    let paths = memory::project_paths(&dir, &project, &draft.paths);
+                    let commit = (!paths.is_empty())
+                        .then(|| memory::head(&project))
+                        .flatten();
+                    let (m, again) = k.store.add(memory::New {
+                        project: if draft.global {
+                            String::new()
+                        } else {
+                            project.display().to_string()
+                        },
+                        kind: draft.kind,
+                        text: redact::redact(&draft.text),
+                        paths,
+                        branch,
+                        pinned: draft.pinned,
+                        status: MemoryStatus::Active,
+                        source,
+                        commit,
+                    })?;
+                    let text = if again {
+                        format!("#{} already says this; kept it", m.id)
+                    } else {
+                        format!("remembered #{}", m.id)
+                    };
+                    Ok((text, m.project))
+                })
+                .await??;
+            d.emit(Push::MemoryChanged { project });
+            Response::Text(text)
+        }
+        Request::EditMemory { id, edit } => {
+            let k = keeper(d)?;
+            let m = tokio::task::spawn_blocking(move || -> Result<Memory> {
+                let old = k.store.get(id)?.ok_or_else(|| anyhow!("no memory #{id}"))?;
+                let checked = edit.confirm || edit.text.is_some();
+                let head = (checked && !old.project.is_empty())
+                    .then(|| memory::head(Path::new(&old.project)))
+                    .flatten();
+                let mut edit = edit;
+                edit.text = edit.text.map(|t| redact::redact(&t));
+                k.store.edit(id, &edit, head)
+            })
+            .await??;
+            d.emit(Push::MemoryChanged {
+                project: m.project.clone(),
+            });
+            Response::Memory(m)
+        }
+        Request::ForgetMemory { id } => {
+            let k = keeper(d)?;
+            let m = tokio::task::spawn_blocking(move || k.store.forget(id)).await??;
+            d.emit(Push::MemoryChanged { project: m.project });
+            Response::Ok
+        }
+    })
+}
+
+fn keeper(d: &Daemon) -> Result<Arc<memory::Keeper>> {
+    d.memory.clone().ok_or_else(|| {
+        anyhow!(
+            "project memory is off: [memory] enabled = false in {}, or its database didn't open (see {})",
+            paths::config().display(),
+            paths::daemon_log().display()
+        )
     })
 }
 
