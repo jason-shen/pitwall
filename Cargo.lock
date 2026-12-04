@@ -4237,7 +4237,7 @@ checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
 
 [[package]]
 name = "pitwall"
-version = "0.3.13"
+version = "0.3.14"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4266,7 +4266,7 @@ dependencies = [
 
 [[package]]
 name = "pitwall-core"
-version = "0.3.13"
+version = "0.3.14"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -4293,7 +4293,7 @@ dependencies = [
 
 [[package]]
 name = "pitwall-gui"
-version = "0.3.13"
+version = "0.3.14"
 dependencies = [
  "anyhow",
  "arboard",
