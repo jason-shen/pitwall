@@ -1,7 +1,7 @@
 //! Everything that draws. Interactions are collected as `Action`s and applied
 //! after drawing, so drawing code never fights the borrow checker over `App`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use egui::{
     pos2, vec2, Align, Align2, Color32, CornerRadius, Event, FontId, Frame, Id, Key, Layout,
@@ -1251,7 +1251,20 @@ fn project_rows(ui: &mut Ui, app: &App, root: &str, acts: &mut Vec<Action>) {
         });
     }
     // Work on branches whose agent is gone, so it doesn't sit there forgotten.
-    for l in app.leftovers_in(root).map(|(_, v)| v).unwrap_or_default() {
+    // Nested repos' leftovers too, named by their folder.
+    let left: Vec<_> = app
+        .leftover_roots(root)
+        .into_iter()
+        .flat_map(|repo| {
+            let v = app.leftovers_in(&repo).map(|(_, v)| v).unwrap_or_default();
+            v.into_iter().map(move |l| (repo.clone(), l))
+        })
+        .collect();
+    for (repo, l) in left {
+        let label = match Path::new(&repo).strip_prefix(root) {
+            Ok(rel) if !rel.as_os_str().is_empty() => format!("{} · {}", rel.display(), l.branch),
+            _ => l.branch.clone(),
+        };
         let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
         let p = ui.painter();
         if r.hovered() {
@@ -1286,7 +1299,7 @@ fn project_rows(ui: &mut Ui, app: &App, root: &str, acts: &mut Vec<Action>) {
             .text(
                 pos2(rect.left() + 24.0, y),
                 Align2::LEFT_CENTER,
-                &l.branch,
+                &label,
                 FontId::proportional(13.0),
                 MUTED,
             );
@@ -1302,7 +1315,7 @@ fn project_rows(ui: &mut Ui, app: &App, root: &str, acts: &mut Vec<Action>) {
             ),
         };
         let r = r.on_hover_text(tip);
-        let (root, branch) = (root.to_string(), l.branch.clone());
+        let (root, branch) = (repo, l.branch.clone());
         if r.clicked() {
             acts.push(Action::MergeLeftover(root.clone(), branch.clone()));
         }

@@ -43,7 +43,12 @@ pub fn section(ui: &mut Ui, app: &mut App, acts: &mut Vec<Action>) {
     let hosts = app.settings.tiller_hosts.clone();
     for h in &hosts {
         // Fetch a host's sessions the first time it's shown.
-        if !app.tiller.hosts.get(&h.name).is_some_and(|v| v.loaded || v.loading) {
+        if !app
+            .tiller
+            .hosts
+            .get(&h.name)
+            .is_some_and(|v| v.loaded || v.loading)
+        {
             acts.push(Action::TillerRefresh(h.name.clone()));
         }
         let view = app.tiller.hosts.get(&h.name).cloned().unwrap_or_default();
@@ -58,7 +63,10 @@ pub fn section(ui: &mut Ui, app: &mut App, acts: &mut Vec<Action>) {
                     acts.push(Action::TillerRemove(h.name.clone()));
                 }
                 let refresh = ui
-                    .add_enabled(!view.loading, egui::Button::new(RichText::new("⟳").small().color(MUTED)).frame(false))
+                    .add_enabled(
+                        !view.loading,
+                        egui::Button::new(RichText::new("⟳").small().color(MUTED)).frame(false),
+                    )
                     .on_hover_text(tr("Refresh"));
                 if refresh.clicked() {
                     acts.push(Action::TillerRefresh(h.name.clone()));
@@ -82,11 +90,18 @@ pub fn section(ui: &mut Ui, app: &mut App, acts: &mut Vec<Action>) {
                 let dot = if open { GREEN } else { MUTED };
                 ui.label(RichText::new("●").small().color(dot));
                 let label = ui
-                    .add(egui::Label::new(RichText::new(&s.name).color(TEXT)).sense(egui::Sense::click()))
+                    .add(
+                        egui::Label::new(RichText::new(&s.name).color(TEXT))
+                            .sense(egui::Sense::click()),
+                    )
                     .on_hover_text(trf!(
                         "{n} window(s) · {path}",
                         n = s.windows,
-                        path = if s.path.is_empty() { "~" } else { s.path.as_str() }
+                        path = if s.path.is_empty() {
+                            "~"
+                        } else {
+                            s.path.as_str()
+                        }
                     ));
                 if label.clicked() {
                     acts.push(Action::TillerOpen(h.name.clone(), s.name.clone()));
@@ -106,7 +121,11 @@ pub fn section(ui: &mut Ui, app: &mut App, acts: &mut Vec<Action>) {
                         .desired_width(ui.available_width() - 30.0),
                 );
                 let go = ui.add_enabled(!name.trim().is_empty(), egui::Button::new("+").small());
-                if go.clicked() || (edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !name.trim().is_empty()) {
+                if go.clicked()
+                    || (edit.lost_focus()
+                        && ui.input(|i| i.key_pressed(Key::Enter))
+                        && !name.trim().is_empty())
+                {
                     acts.push(Action::TillerNewSession(h.name.clone()));
                 }
             });

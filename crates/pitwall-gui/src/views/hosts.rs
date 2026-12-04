@@ -2,8 +2,8 @@
 //! remotes, and the broadcast strip over the cards.
 
 use egui::{
-    pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Frame, Id, Key, Layout, Margin,
-    Rect, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui,
+    pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Frame, Id, Key, Layout, Margin, Rect,
+    RichText, ScrollArea, Sense, Stroke, TextEdit, Ui,
 };
 use pitwall_core::proto::TaskStatus;
 
@@ -46,8 +46,13 @@ pub fn toolbar(ui: &mut Ui, app: &App, acts: &mut Vec<Action>) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
         if ui
-            .add(egui::Button::new(RichText::new(tr("Connect all")).small().color(MUTED)).frame(false))
-            .on_hover_text(tr("Open every remote side by side; broadcast input types into all of them"))
+            .add(
+                egui::Button::new(RichText::new(tr("Connect all")).small().color(MUTED))
+                    .frame(false),
+            )
+            .on_hover_text(tr(
+                "Open every remote side by side; broadcast input types into all of them",
+            ))
             .clicked()
         {
             acts.push(Action::ConnectAll("all".into()));
@@ -150,7 +155,9 @@ fn group_header(
     let key = g.unwrap_or("").to_string();
     if let (Some(name), Some((_, text))) = (
         g,
-        app.renaming_group.as_mut().filter(|(r, _)| Some(r.as_str()) == g),
+        app.renaming_group
+            .as_mut()
+            .filter(|(r, _)| Some(r.as_str()) == g),
     ) {
         let r = ui.add(TextEdit::singleline(text).desired_width(ui.available_width()));
         r.request_focus();
@@ -183,7 +190,9 @@ fn group_header(
         crate::theme::icon_font(13.0),
         if g.is_some() { super::ACCENT } else { MUTED },
     );
-    let label = g.map(str::to_string).unwrap_or_else(|| tr("Ungrouped").to_string());
+    let label = g
+        .map(str::to_string)
+        .unwrap_or_else(|| tr("Ungrouped").to_string());
     let name = p.text(
         pos2(rect.left() + 36.0, y),
         Align2::LEFT_CENTER,
@@ -283,7 +292,8 @@ fn remote_row(
     acts: &mut Vec<Action>,
 ) {
     let on = app.cards.iter().any(|c| {
-        c.child == Child::Terminal && app.tasks.get(&c.item).and_then(|t| t.host.as_deref()) == Some(&h.name)
+        c.child == Child::Terminal
+            && app.tasks.get(&c.item).and_then(|t| t.host.as_deref()) == Some(&h.name)
     });
     let (rect, resp) =
         ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click_and_drag());
@@ -344,7 +354,12 @@ fn remote_row(
     let from_ssh_config = crate::remote::from_ssh_config(h);
     let here = app.group_of(&h.name).map(str::to_string);
     let groups = app.settings.remote_groups.clone();
-    let tags: Vec<String> = h.tags.iter().filter(|t| *t != "ssh-config").cloned().collect();
+    let tags: Vec<String> = h
+        .tags
+        .iter()
+        .filter(|t| *t != "ssh-config")
+        .cloned()
+        .collect();
     resp.context_menu(|ui| {
         if ui.button(tr("New session")).clicked() {
             acts.push(Action::Connect(name.clone()));
@@ -385,11 +400,17 @@ fn remote_row(
         });
         for t in &tags {
             ui.separator();
-            if ui.button(trf!("Connect all tagged {tag}", tag = t)).clicked() {
+            if ui
+                .button(trf!("Connect all tagged {tag}", tag = t))
+                .clicked()
+            {
                 acts.push(Action::ConnectAll(format!("tag:{t}")));
                 ui.close();
             }
-            if ui.button(trf!("Run on all tagged {tag}…", tag = t)).clicked() {
+            if ui
+                .button(trf!("Run on all tagged {tag}…", tag = t))
+                .clicked()
+            {
                 acts.push(Action::OpenFleet(format!("tag:{t}")));
                 ui.close();
             }
@@ -411,7 +432,8 @@ fn session_row(ui: &mut Ui, app: &App, id: &str, acts: &mut Vec<Action>) {
     let (mark, color) = status_mark(t, app.frame);
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
     if resp.hovered() {
-        ui.painter().rect_filled(rect, 6.0, Color32::from_white_alpha(8));
+        ui.painter()
+            .rect_filled(rect, 6.0, Color32::from_white_alpha(8));
     }
     let y = rect.center().y;
     ui.painter().text(
@@ -484,12 +506,9 @@ pub fn broadcast_strip(ui: &mut Ui, app: &App, rect: Rect, acts: &mut Vec<Action
     c.add_space(10.0);
     if app.broadcast {
         c.label(
-            RichText::new(trf!(
-                "Broadcasting input to {n} terminals",
-                n = terms.len()
-            ))
-            .strong()
-            .color(AMBER),
+            RichText::new(trf!("Broadcasting input to {n} terminals", n = terms.len()))
+                .strong()
+                .color(AMBER),
         );
     } else {
         c.label(RichText::new(tr("Typing goes to the focused terminal")).color(MUTED));
@@ -502,7 +521,10 @@ pub fn broadcast_strip(ui: &mut Ui, app: &App, rect: Rect, acts: &mut Vec<Action
             tr("Broadcast input")
         };
         if ui
-            .add(egui::Button::selectable(app.broadcast, RichText::new(label).size(12.5)))
+            .add(egui::Button::selectable(
+                app.broadcast,
+                RichText::new(label).size(12.5),
+            ))
             .on_hover_text(crate::keys::hint("broadcast"))
             .clicked()
         {
@@ -649,7 +671,12 @@ fn result(ui: &mut Ui, r: &pitwall_core::proto::HostResult, open: bool) {
         (None, None) => tr("killed").to_string(),
     };
     let head = egui::text::LayoutJob::simple_singleline(
-        format!("{}  {}  ·  {status}  ·  {} ms", if ok { "✓" } else { "✗" }, r.host, r.ms),
+        format!(
+            "{}  {}  ·  {status}  ·  {} ms",
+            if ok { "✓" } else { "✗" },
+            r.host,
+            r.ms
+        ),
         FontId::proportional(13.0),
         if ok { GREEN } else { RED },
     );
@@ -660,8 +687,10 @@ fn result(ui: &mut Ui, r: &pitwall_core::proto::HostResult, open: bool) {
             let mono = |ui: &mut Ui, s: &str, c: Color32| {
                 if !s.trim().is_empty() {
                     ui.add(
-                        egui::Label::new(RichText::new(s.trim_end()).monospace().size(12.0).color(c))
-                            .selectable(true),
+                        egui::Label::new(
+                            RichText::new(s.trim_end()).monospace().size(12.0).color(c),
+                        )
+                        .selectable(true),
                     );
                 }
             };
@@ -706,7 +735,11 @@ pub fn ended_bar(ui: &mut Ui, app: &App, id: &str, body: Rect, acts: &mut Vec<Ac
     let host = app.label(t);
     let why = match code {
         Some(0) | None => trf!("Session to {host} ended", host = host),
-        Some(c) => trf!("Session to {host} ended (exit {code})", host = host, code = c),
+        Some(c) => trf!(
+            "Session to {host} ended (exit {code})",
+            host = host,
+            code = c
+        ),
     };
     c.label(RichText::new(why).color(TEXT));
     c.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -714,7 +747,10 @@ pub fn ended_bar(ui: &mut Ui, app: &App, id: &str, body: Rect, acts: &mut Vec<Ac
             acts.push(Action::CloseTerminal(id.to_string()));
         }
         if ui
-            .add(egui::Button::new(RichText::new(tr("Reconnect")).color(crate::theme::c::ON_ACCENT)).fill(super::ACCENT))
+            .add(
+                egui::Button::new(RichText::new(tr("Reconnect")).color(crate::theme::c::ON_ACCENT))
+                    .fill(super::ACCENT),
+            )
             .clicked()
         {
             acts.push(Action::Reconnect(id.to_string()));

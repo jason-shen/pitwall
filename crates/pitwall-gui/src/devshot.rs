@@ -58,7 +58,12 @@ impl DevShot {
             return;
         }
         // A fresh PITWALL_HOME is a first run; only the welcome steps want it.
-        if !self.primed && !self.steps.iter().any(|s| s == "welcome" || s.starts_with("tour:")) {
+        if !self.primed
+            && !self
+                .steps
+                .iter()
+                .any(|s| s == "welcome" || s.starts_with("tour:"))
+        {
             app.onboard = None;
         }
         // The app opens nothing at launch; most steps want a terminal to act
@@ -128,7 +133,10 @@ impl DevShot {
                 // As if the path was clicked in the focused terminal.
                 Some(("termfile", f)) => {
                     if let Some(id) = app.target().map(|t| t.item.clone()) {
-                        crate::views::apply(app, crate::views::Action::OpenFileFromTerm(id, f.into(), None));
+                        crate::views::apply(
+                            app,
+                            crate::views::Action::OpenFileFromTerm(id, f.into(), None),
+                        );
                     }
                 }
                 Some(("rename", name)) => {
@@ -139,7 +147,12 @@ impl DevShot {
                 Some(("newagent", task)) => app.open_new_agent(task),
                 // join:<pane>:<tab>, by task name: drop one tab onto another.
                 Some(("join", names)) => {
-                    let id = |n: &str| app.tasks.values().find(|t| t.name == n).map(|t| t.id.clone());
+                    let id = |n: &str| {
+                        app.tasks
+                            .values()
+                            .find(|t| t.name == n)
+                            .map(|t| t.id.clone())
+                    };
                     if let Some((p, h)) = names.split_once(':') {
                         if let (Some(p), Some(h)) = (id(p), id(h)) {
                             app.join_tab(&p, &h, None);
@@ -148,13 +161,21 @@ impl DevShot {
                 }
                 // review:<task id or name>: as if its brief had just been finished.
                 Some(("review", name)) => {
-                    let pick = app.tasks.get(name).or_else(|| app.tasks.values().find(|t| t.name == name));
+                    let pick = app
+                        .tasks
+                        .get(name)
+                        .or_else(|| app.tasks.values().find(|t| t.name == name));
                     if let Some(id) = pick.map(|t| t.id.clone()) {
                         app.open_review(&id);
                     }
                 }
                 Some(("separate", name)) => {
-                    if let Some(p) = app.tasks.values().find(|t| t.name == name).map(|t| t.id.clone()) {
+                    if let Some(p) = app
+                        .tasks
+                        .values()
+                        .find(|t| t.name == name)
+                        .map(|t| t.id.clone())
+                    {
                         app.separate(&p);
                     }
                 }
@@ -194,8 +215,11 @@ impl DevShot {
                 }
                 Some(("addkey", spec)) => {
                     let mut it = spec.splitn(3, ':');
-                    let (name, service, secret) =
-                        (it.next().unwrap_or(""), it.next().unwrap_or(""), it.next().unwrap_or(""));
+                    let (name, service, secret) = (
+                        it.next().unwrap_or(""),
+                        it.next().unwrap_or(""),
+                        it.next().unwrap_or(""),
+                    );
                     app.keys_open_editor(None);
                     if let Some(e) = app.api_ui.editor.as_mut() {
                         e.name = name.into();
@@ -257,8 +281,10 @@ impl DevShot {
                 _ => match step.as_str() {
                     "welcome" => app.onboard = Some(crate::views::Onboard::Language),
                     "closefile" => {
-                        if let Some(crate::app::Target { item, child: Child::File(p) }) =
-                            app.target().cloned()
+                        if let Some(crate::app::Target {
+                            item,
+                            child: Child::File(p),
+                        }) = app.target().cloned()
                         {
                             crate::views::apply(app, crate::views::Action::CloseFile(item, p));
                         }
@@ -323,12 +349,15 @@ cat > dist/NOTES.md <<EOF
 Pitwall $VERSION built on $(date +%F)
 EOF
 grep -c "warning" build.log | xargs -I{} echo "{} warnings""##
-                        .to_string();
+                            .to_string();
                         app.approvals.insert(
                             9001,
                             Approval {
                                 id: 9001,
-                                source: ApprovalSource::Task { task_id, tool: "Bash".into() },
+                                source: ApprovalSource::Task {
+                                    task_id,
+                                    tool: "Bash".into(),
+                                },
                                 command,
                                 tier: Tier::Mutating,
                                 reason: "writes outside the worktree".into(),

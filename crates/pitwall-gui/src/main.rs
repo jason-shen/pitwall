@@ -19,8 +19,8 @@ mod settings;
 mod term;
 mod termview;
 mod theme;
-mod tiller;
 mod tiling;
+mod tiller;
 mod trash;
 mod views;
 

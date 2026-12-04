@@ -2,7 +2,10 @@
 //! that lights up one part at a time. Views mark where each part was drawn
 //! this frame with `mark`; the tour reads those back after everything else.
 
-use egui::{pos2, vec2, Align2, Color32, CornerRadius, FontId, Id, Key, Margin, Rect, RichText, Sense, Stroke};
+use egui::{
+    pos2, vec2, Align2, Color32, CornerRadius, FontId, Id, Key, Margin, Rect, RichText, Sense,
+    Stroke,
+};
 
 use super::{ACCENT, FAINT, MUTED, TEXT};
 use crate::app::App;
@@ -97,9 +100,13 @@ pub fn draw(ctx: &egui::Context, app: &mut App) {
 }
 
 fn primary(text: &str) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(text.to_string()).size(14.0).color(theme::c::ON_ACCENT))
-        .fill(ACCENT)
-        .min_size(vec2(0.0, 30.0))
+    egui::Button::new(
+        RichText::new(text.to_string())
+            .size(14.0)
+            .color(theme::c::ON_ACCENT),
+    )
+    .fill(ACCENT)
+    .min_size(vec2(0.0, 30.0))
 }
 
 fn language(ctx: &egui::Context, app: &mut App) {
@@ -109,14 +116,22 @@ fn language(ctx: &egui::Context, app: &mut App) {
         .show(ctx, |ui| {
             ui.set_width(360.0);
             ui.add_space(4.0);
-            ui.label(RichText::new(tr("Welcome to Pitwall")).size(20.0).color(TEXT));
+            ui.label(
+                RichText::new(tr("Welcome to Pitwall"))
+                    .size(20.0)
+                    .color(TEXT),
+            );
             ui.add_space(2.0);
-            ui.label(RichText::new(tr("Pick a language. You can change it later in Settings.")).color(MUTED));
+            ui.label(
+                RichText::new(tr("Pick a language. You can change it later in Settings."))
+                    .color(MUTED),
+            );
             ui.add_space(12.0);
             let current = Lang::from_code(&app.settings.language);
             for lang in Lang::ALL {
                 let on = lang == current;
-                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+                let (r, resp) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
                 let p = ui.painter();
                 if on {
                     p.rect_filled(r, 6.0, ACCENT.gamma_multiply(0.18));
@@ -202,7 +217,11 @@ fn tour(ctx: &egui::Context, app: &mut App, i: usize) {
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
             // Swallows clicks so the app underneath sits still for the tour.
-            ui.interact(screen, Id::unique("onboard-tour-block"), Sense::click_and_drag());
+            ui.interact(
+                screen,
+                Id::unique("onboard-tour-block"),
+                Sense::click_and_drag(),
+            );
             let p = ui.painter();
             let dim = Color32::from_black_alpha(150);
             match hole {
@@ -210,8 +229,14 @@ fn tour(ctx: &egui::Context, app: &mut App, i: usize) {
                     for r in [
                         Rect::from_min_max(screen.min, pos2(screen.right(), h.top())),
                         Rect::from_min_max(pos2(screen.left(), h.bottom()), screen.max),
-                        Rect::from_min_max(pos2(screen.left(), h.top()), pos2(h.left(), h.bottom())),
-                        Rect::from_min_max(pos2(h.right(), h.top()), pos2(screen.right(), h.bottom())),
+                        Rect::from_min_max(
+                            pos2(screen.left(), h.top()),
+                            pos2(h.left(), h.bottom()),
+                        ),
+                        Rect::from_min_max(
+                            pos2(h.right(), h.top()),
+                            pos2(screen.right(), h.bottom()),
+                        ),
                     ] {
                         p.rect_filled(r, 0.0, dim);
                     }
@@ -235,7 +260,10 @@ fn tour(ctx: &egui::Context, app: &mut App, i: usize) {
             let pos = place(screen, hole, size);
             let mut child = ui.new_child(
                 egui::UiBuilder::new()
-                    .max_rect(Rect::from_min_size(pos, vec2(card_w + 32.0, screen.height())))
+                    .max_rect(Rect::from_min_size(
+                        pos,
+                        vec2(card_w + 32.0, screen.height()),
+                    ))
                     .layout(egui::Layout::top_down(egui::Align::Min)),
             );
             let shown = card.show(&mut child, |ui| {
@@ -253,7 +281,10 @@ fn tour(ctx: &egui::Context, app: &mut App, i: usize) {
                 ui.horizontal(|ui| {
                     if !last
                         && ui
-                            .add(egui::Button::new(RichText::new(tr("Skip tour")).color(MUTED)).frame(false))
+                            .add(
+                                egui::Button::new(RichText::new(tr("Skip tour")).color(MUTED))
+                                    .frame(false),
+                            )
                             .clicked()
                     {
                         go = Some(isize::MAX);
@@ -271,7 +302,8 @@ fn tour(ctx: &egui::Context, app: &mut App, i: usize) {
             });
             let measured = shown.response.rect.size();
             if (measured - size).length() > 0.5 {
-                ui.ctx().data_mut(|d| d.insert_temp(Id::unique("onboard-card-size"), measured));
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(Id::unique("onboard-card-size"), measured));
                 ui.ctx().request_repaint();
             }
         });
@@ -314,7 +346,12 @@ fn place(screen: Rect, hole: Option<Rect>, size: egui::Vec2) -> egui::Pos2 {
         .find(|&at| fits(Rect::from_min_size(at, size)))
         // The hole fills the window (the stage, on a small screen): sit on
         // top of it, near the bottom.
-        .unwrap_or_else(|| pos2(clamp_x(h.center().x - size.x / 2.0), clamp_y(h.bottom() - size.y - 24.0)))
+        .unwrap_or_else(|| {
+            pos2(
+                clamp_x(h.center().x - size.x / 2.0),
+                clamp_y(h.bottom() - size.y - 24.0),
+            )
+        })
 }
 
 #[cfg(test)]

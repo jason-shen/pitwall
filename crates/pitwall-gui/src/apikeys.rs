@@ -109,7 +109,11 @@ fn open(key: &[u8; 32], sealed: &[u8]) -> Option<Vec<u8>> {
     let k = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, key).ok()?);
     let mut buf = ct.to_vec();
     let plain = k
-        .open_in_place(Nonce::try_assume_unique_for_key(nonce).ok()?, Aad::empty(), &mut buf)
+        .open_in_place(
+            Nonce::try_assume_unique_for_key(nonce).ok()?,
+            Aad::empty(),
+            &mut buf,
+        )
         .ok()?;
     Some(plain.to_vec())
 }
@@ -204,12 +208,18 @@ mod tests {
         let sealed = seal_secret(&raw, "sk-test-1234567890abcdef");
         assert!(!sealed.contains("sk-test"));
         let again = lock.unlock("correct horse").unwrap();
-        assert_eq!(open_secret(&again, &sealed).unwrap(), "sk-test-1234567890abcdef");
+        assert_eq!(
+            open_secret(&again, &sealed).unwrap(),
+            "sk-test-1234567890abcdef"
+        );
         assert!(lock.unlock("wrong horse").is_none());
         // Re-wrapped under a new password, the same secrets still open.
         let moved = ApiLock::wrap(&again, "battery staple");
         let k = moved.unlock("battery staple").unwrap();
-        assert_eq!(open_secret(&k, &sealed).unwrap(), "sk-test-1234567890abcdef");
+        assert_eq!(
+            open_secret(&k, &sealed).unwrap(),
+            "sk-test-1234567890abcdef"
+        );
     }
 
     #[test]
@@ -353,14 +363,22 @@ impl App {
                 clear_clipboard_if(&s);
             }
         }
-        let next = [k.revealed.as_ref().map(|r| r.2), k.clip.as_ref().map(|c| c.1)]
-            .into_iter()
-            .flatten()
-            .min();
+        let next = [
+            k.revealed.as_ref().map(|r| r.2),
+            k.clip.as_ref().map(|c| c.1),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         if let Some(t) = next {
-            self.ctx.request_repaint_after(t.saturating_duration_since(now));
+            self.ctx
+                .request_repaint_after(t.saturating_duration_since(now));
         }
-        let done = self.api_ui.working.as_ref().and_then(|rx| rx.try_recv().ok());
+        let done = self
+            .api_ui
+            .working
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok());
         if let Some(o) = done {
             self.api_ui.working = None;
             self.keys_done(o);
@@ -437,7 +455,10 @@ impl App {
 
     fn keys_save(&mut self) {
         if let Err(e) = self.api_keys.save() {
-            self.notify(crate::i18n::trf!("Couldn't save API keys: {e}", e = e), true);
+            self.notify(
+                crate::i18n::trf!("Couldn't save API keys: {e}", e = e),
+                true,
+            );
         }
     }
 

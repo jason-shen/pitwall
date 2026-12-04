@@ -77,7 +77,10 @@ pub(super) fn body(
         return;
     };
     let id = item.id.clone();
-    let is_agent = app.tasks.get(&id).is_some_and(|t| t.agent != "shell" || t.worktree.is_some());
+    let is_agent = app
+        .tasks
+        .get(&id)
+        .is_some_and(|t| t.agent != "shell" || t.worktree.is_some());
     if app.ctx_root.is_none() {
         ui.painter().text(
             body.center(),
@@ -410,7 +413,9 @@ fn status_panel(ui: &mut Ui, app: &App, is_agent: bool, acts: &mut Vec<Action>) 
     // A narrow pane scrolls the buttons sideways instead of cutting them off.
     egui::ScrollArea::horizontal()
         .id_salt("git-status-buttons")
-        .show(ui, |ui| ui.horizontal(|ui| status_buttons(ui, app, is_agent, acts)));
+        .show(ui, |ui| {
+            ui.horizontal(|ui| status_buttons(ui, app, is_agent, acts))
+        });
 }
 
 fn status_buttons(ui: &mut Ui, app: &App, is_agent: bool, acts: &mut Vec<Action>) {
@@ -495,7 +500,10 @@ fn main_panel(
     let cur = app.cur;
     let active = app.tabs[cur].git.panel == Panel::Main;
     let id = &app.tabs[cur].id;
-    let is_agent = app.tasks.get(id).is_some_and(|t| t.agent != "shell" || t.worktree.is_some());
+    let is_agent = app
+        .tasks
+        .get(id)
+        .is_some_and(|t| t.agent != "shell" || t.worktree.is_some());
     let remarks = app.remarks.get(id).cloned().unwrap_or_default();
     let font = theme::term_font(app.settings.font_size - 0.5);
     let gv = &mut app.tabs[cur].git;

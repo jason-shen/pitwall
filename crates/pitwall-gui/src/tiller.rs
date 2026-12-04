@@ -10,8 +10,8 @@ use pitwall_core::tiller::{self, Link, Session, TillerHost};
 use serde_json::json;
 
 use crate::app::{App, Reply};
-use crate::net::Ev;
 use crate::i18n::{tr, trf};
+use crate::net::Ev;
 
 /// The pseudo-project Tiller cards belong to, as SSH sessions have "ssh:".
 pub const TILLER_PROJECT: &str = "tiller:";
@@ -55,12 +55,18 @@ fn sh_quote(s: &str) -> String {
 
 impl App {
     fn tiller_host(&self, name: &str) -> Option<TillerHost> {
-        self.settings.tiller_hosts.iter().find(|h| h.name == name).cloned()
+        self.settings
+            .tiller_hosts
+            .iter()
+            .find(|h| h.name == name)
+            .cloned()
     }
 
     /// Fetches a host's sessions in the background.
     pub fn tiller_refresh(&mut self, name: &str) {
-        let Some(h) = self.tiller_host(name) else { return };
+        let Some(h) = self.tiller_host(name) else {
+            return;
+        };
         let v = self.tiller.hosts.entry(name.to_string()).or_default();
         if v.loading {
             return;
@@ -96,7 +102,9 @@ impl App {
 
     /// A card showing a session's active pane.
     pub fn tiller_open(&mut self, host: &str, session: &str) {
-        let Some(h) = self.tiller_host(host) else { return };
+        let Some(h) = self.tiller_host(host) else {
+            return;
+        };
         let mut cmd = vec![
             sh_quote(&crate::net::pitwall_binary().display().to_string()),
             "tiller-pane".into(),
@@ -108,7 +116,12 @@ impl App {
         if h.local {
             cmd.push("--local".into());
         } else {
-            cmd.extend(["--ssh".into(), sh_quote(&h.ssh_target()), "--port".into(), h.port().to_string()]);
+            cmd.extend([
+                "--ssh".into(),
+                sh_quote(&h.ssh_target()),
+                "--port".into(),
+                h.port().to_string(),
+            ]);
         }
         if let Some(helper) = h.helper.as_deref().filter(|s| !s.trim().is_empty()) {
             cmd.extend(["--helper".into(), sh_quote(helper)]);
@@ -116,7 +129,12 @@ impl App {
         // The card loads the WebRTC pairing itself by host id; the secret
         // stays off the command line.
         if !h.host_id.is_empty() {
-            cmd.extend(["--host-id".into(), sh_quote(&h.host_id), "--transport".into(), h.transport.as_str().into()]);
+            cmd.extend([
+                "--host-id".into(),
+                sh_quote(&h.host_id),
+                "--transport".into(),
+                h.transport.as_str().into(),
+            ]);
         }
         let (rows, cols) = self.pane_grid();
         let req = NewTask {
@@ -138,8 +156,16 @@ impl App {
 
     /// Starts a tmux session on the host and opens it.
     pub fn tiller_new_session(&mut self, host: &str) {
-        let Some(h) = self.tiller_host(host) else { return };
-        let name = self.tiller.new_session.remove(host).unwrap_or_default().trim().to_string();
+        let Some(h) = self.tiller_host(host) else {
+            return;
+        };
+        let name = self
+            .tiller
+            .new_session
+            .remove(host)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         if name.is_empty() {
             return;
         }
@@ -152,7 +178,10 @@ impl App {
             }
             .await
             .map_err(|e| format!("{e:#}"));
-            let _ = tx.send(Ev::Reply(Reply::TillerSessionStarted { host: hname, result: r }));
+            let _ = tx.send(Ev::Reply(Reply::TillerSessionStarted {
+                host: hname,
+                result: r,
+            }));
             ctx.request_repaint();
         });
     }
@@ -194,13 +223,19 @@ impl App {
     /// tillerd on this machine, reached without SSH.
     pub fn tiller_add_local(&mut self) {
         let name = hostname();
-        self.tiller_save_host(TillerHost { name, local: true, ..Default::default() });
+        self.tiller_save_host(TillerHost {
+            name,
+            local: true,
+            ..Default::default()
+        });
     }
 
     fn tiller_save_host(&mut self, h: TillerHost) {
         let hosts = &mut self.settings.tiller_hosts;
         let same = |x: &TillerHost| {
-            (!h.host_id.is_empty() && x.host_id == h.host_id) || (h.local && x.local) || x.name == h.name
+            (!h.host_id.is_empty() && x.host_id == h.host_id)
+                || (h.local && x.local)
+                || x.name == h.name
         };
         let name = h.name.clone();
         match hosts.iter_mut().find(|x| same(x)) {
@@ -217,13 +252,19 @@ impl App {
     }
 
     pub fn tiller_remove(&mut self, name: &str) {
-        let id = self.tiller_host(name).map(|h| h.host_id).unwrap_or_default();
+        let id = self
+            .tiller_host(name)
+            .map(|h| h.host_id)
+            .unwrap_or_default();
         self.settings.tiller_hosts.retain(|h| h.name != name);
         if !id.is_empty() && !self.settings.tiller_hosts.iter().any(|h| h.host_id == id) {
             tiller::remove_pairing(&id);
         }
         self.tiller.hosts.remove(name);
-        self.notify(tr("Removed. Its open cards keep running until you close them."), false);
+        self.notify(
+            tr("Removed. Its open cards keep running until you close them."),
+            false,
+        );
     }
 }
 

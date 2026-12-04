@@ -99,7 +99,10 @@ impl App {
             return;
         }
         if self.settings.remote_groups.iter().any(|g| g == new) {
-            return self.notify(trf!("There's already a group named {name}", name = new), true);
+            return self.notify(
+                trf!("There's already a group named {name}", name = new),
+                true,
+            );
         }
         let s = &mut self.settings;
         for g in s.remote_groups.iter_mut().filter(|g| *g == old) {
@@ -148,7 +151,10 @@ impl App {
                 name = shown
             )
         } else {
-            trf!("Remove {name}? Its entry comes out of config.toml.", name = shown)
+            trf!(
+                "Remove {name}? Its entry comes out of config.toml.",
+                name = shown
+            )
         };
         let open = self.sessions_of(name).len();
         if open > 0 {
@@ -281,7 +287,13 @@ impl App {
             return;
         };
         let Some(h) = self.hosts.iter().find(|h| h.name == host).cloned() else {
-            return self.notify(trf!("{host} is no longer configured", host = self.remote_name(&host)), true);
+            return self.notify(
+                trf!(
+                    "{host} is no longer configured",
+                    host = self.remote_name(&host)
+                ),
+                true,
+            );
         };
         self.ssh_reconnects.push((host, old.to_string()));
         self.start_session(&h);
@@ -314,7 +326,10 @@ impl App {
             Some(Reply::Fleet(match r {
                 Ok(Response::Fleet(v)) => FleetReply::Done(v),
                 Ok(Response::NeedsConfirm {
-                    tier, reason, hosts, ..
+                    tier,
+                    reason,
+                    hosts,
+                    ..
                 }) => FleetReply::NeedsConfirm(tier, reason, hosts),
                 Ok(Response::Error(e)) | Err(e) => FleetReply::Failed(e),
                 Ok(_) => FleetReply::Failed("unexpected reply from the daemon".into()),
@@ -329,7 +344,9 @@ impl App {
         f.running = false;
         match r {
             FleetReply::Done(v) => f.results = v,
-            FleetReply::NeedsConfirm(tier, reason, hosts) => f.confirm = Some((tier, reason, hosts)),
+            FleetReply::NeedsConfirm(tier, reason, hosts) => {
+                f.confirm = Some((tier, reason, hosts))
+            }
             FleetReply::Failed(e) => f.error = Some(e),
         }
     }
@@ -538,11 +555,12 @@ fn edit_config_hosts(f: impl FnOnce(&mut Vec<toml_edit::InlineTable>)) -> Result
     use toml_edit::{Item, Value};
     let path = pitwall_core::paths::config();
     let text = std::fs::read_to_string(&path).unwrap_or_default();
-    let mut doc: toml_edit::DocumentMut = text
-        .parse()
-        .map_err(|e: toml_edit::TomlError| {
-            trf!("config.toml doesn't parse, so it was left alone: {e}", e = e)
-        })?;
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| {
+        trf!(
+            "config.toml doesn't parse, so it was left alone: {e}",
+            e = e
+        )
+    })?;
     let mut list: Vec<toml_edit::InlineTable> = vec![];
     match doc.get("hosts") {
         Some(Item::Value(Value::Array(a))) => {
@@ -556,7 +574,11 @@ fn edit_config_hosts(f: impl FnOnce(&mut Vec<toml_edit::InlineTable>)) -> Result
     let stray = doc
         .get_mut("ops")
         .and_then(|o| o.as_table_mut())
-        .filter(|o| o.get("hosts").and_then(|h| h.as_array()).is_some_and(|a| !a.is_empty()))
+        .filter(|o| {
+            o.get("hosts")
+                .and_then(|h| h.as_array())
+                .is_some_and(|a| !a.is_empty())
+        })
         .and_then(|o| o.remove("hosts"));
     if let Some(Item::Value(Value::Array(a))) = stray {
         list.extend(a.iter().filter_map(|v| v.as_inline_table().cloned()));
@@ -619,7 +641,11 @@ fn unprefix(t: &mut toml_edit::Table, lead: &str) -> bool {
             .map(str::to_string);
         if let Some(rest) = rest {
             // One blank line between the list and this table.
-            let rest = if rest.starts_with('\n') { rest } else { format!("\n{rest}") };
+            let rest = if rest.starts_with('\n') {
+                rest
+            } else {
+                format!("\n{rest}")
+            };
             t.decor_mut().set_prefix(rest);
             return true;
         }

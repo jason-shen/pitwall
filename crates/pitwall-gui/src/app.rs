@@ -1489,18 +1489,38 @@ impl App {
         }
         // A folder that isn't a repo is a project of its own.
         let start = t.repo.clone().unwrap_or_else(|| t.cwd.clone());
-        if t.agent != "shell" {
-            return start;
-        }
-        let here = task_dir(t);
-        self.project_roots()
-            .into_iter()
-            .filter(|r| here.starts_with(r))
-            .max_by_key(|r| r.len())
-            .unwrap_or(start)
+        let here = if t.agent == "shell" {
+            task_dir(t)
+        } else {
+            PathBuf::from(&start)
+        };
+        self.project_at(&here).unwrap_or(start)
     }
 
+    /// The project a folder is in, if it's in one.
+    fn project_at(&self, dir: &Path) -> Option<String> {
+        self.project_roots()
+            .into_iter()
+            .filter(|r| dir.starts_with(r))
+            .max_by_key(|r| r.len())
+    }
+
+    /// `root` as a project to show: the one around it when it's nested.
+    pub fn project_for(&self, root: &str) -> String {
+        self.project_at(Path::new(root))
+            .unwrap_or_else(|| root.to_string())
+    }
+
+    /// Projects: every folder something runs in, less the repos cloned
+    /// inside another. An agent started in one of those stays in the project
+    /// around it, and its terminals and agents still show that repo's changes.
     pub fn project_roots(&self) -> Vec<String> {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        outermost(self.repo_roots(), home.as_deref())
+    }
+
+    /// Every folder a task runs in, nested repos included.
+    fn repo_roots(&self) -> Vec<String> {
         // Opened from the Dock, the launch folder is your home folder: only a
         // repo counts as a project before anything runs in it.
         let launch = self
@@ -2069,7 +2089,8 @@ impl App {
         if cards.is_empty() {
             return false;
         }
-        self.project = l.project.clone();
+        // Saved while a nested repo was still a project of its own.
+        self.project = l.project.as_deref().map(|p| self.project_for(p));
         self.sidebar = l.sidebar;
         self.parent_of = l
             .parents
@@ -2924,6 +2945,7 @@ impl App {
         let Some(root) = path.ancestors().nth(3).map(|p| p.display().to_string()) else {
             return;
         };
+        let root = self.project_for(&root);
         if self.project.as_deref() != Some(root.as_str()) {
             self.project = Some(root.clone());
             self.cards.truncate(1);
@@ -3385,7 +3407,7 @@ impl App {
                     self.settings.project_names.remove(&key);
                 }
                 self.settings.hidden_projects.remove(&key);
-                self.project = Some(key);
+                self.project = Some(self.project_for(&key));
                 self.cards.clear();
                 self.active = 0;
                 // The default agent runs in the project itself, not a worktree:
@@ -3925,7 +3947,8 @@ impl App {
             return;
         }
         self.last_leftovers = Instant::now();
-        let roots = self.project_roots();
+        // Nested repos too: their leftovers show under the project around them.
+        let roots = self.repo_roots();
         if roots.is_empty() {
             self.leftovers.clear();
             return;
@@ -3961,6 +3984,19 @@ impl App {
         };
         let list: Vec<_> = list.iter().filter(|l| !owned(l)).cloned().collect();
         (!list.is_empty()).then(|| (repo.clone(), list))
+    }
+
+    /// The repos whose leftovers are listed under a project: its own and
+    /// any nested in it.
+    pub fn leftover_roots(&self, project: &str) -> Vec<String> {
+        let mut v: Vec<String> = self
+            .leftovers
+            .keys()
+            .filter(|k| self.project_for(k) == project)
+            .cloned()
+            .collect();
+        v.sort();
+        v
     }
 
     fn leftover(&self, root: &str, branch: &str) -> Option<(PathBuf, git::Leftover)> {
@@ -4740,6 +4776,19 @@ fn has_work(t: &TaskInfo) -> bool {
     w.is_dir() && (git::ahead_count(w, base) > 0 || git::status(w).is_ok_and(|c| !c.is_empty()))
 }
 
+/// The roots not inside another. Home or / would swallow every project
+/// under them, so they never hold one.
+fn outermost(all: Vec<String>, home: Option<&Path>) -> Vec<String> {
+    let holds = |outer: &String, inner: &String| {
+        let o = Path::new(outer);
+        outer != inner && Path::new(inner).starts_with(o) && o.parent().is_some() && Some(o) != home
+    };
+    all.iter()
+        .filter(|r| !all.iter().any(|o| holds(o, r)))
+        .cloned()
+        .collect()
+}
+
 pub fn task_dir(t: &TaskInfo) -> PathBuf {
     // A terminal that lent its agent a worktree shows that worktree's work,
     // still there to review after the agent quits and the shell is back home.
@@ -5033,6 +5082,26 @@ mod tests {
         assert_eq!(repo_root_cached(&d.join("vendor/lib/src")), Some(d.join("vendor/lib")));
         assert_eq!(repo_root_cached(&d.join("mods/sub")), Some(d.join("mods/sub")));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_repo_inside_a_project_stays_in_it() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let home = std::path::Path::new("/Users/me");
+        let got = super::outermost(
+            v(&[
+                "/Users/me",
+                "/Users/me/app",
+                "/Users/me/app/vendor/lib",
+                "/Users/me/application",
+                "/",
+            ]),
+            Some(home),
+        );
+        assert_eq!(
+            got,
+            v(&["/Users/me", "/Users/me/app", "/Users/me/application", "/"])
+        );
     }
 
     #[test]

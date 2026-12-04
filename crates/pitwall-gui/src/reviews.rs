@@ -23,7 +23,10 @@ pub fn next_path(root: &Path) -> PathBuf {
 }
 
 fn number(name: &str) -> Option<u32> {
-    name.strip_prefix("review-")?.strip_suffix(".md")?.parse().ok()
+    name.strip_prefix("review-")?
+        .strip_suffix(".md")?
+        .parse()
+        .ok()
 }
 
 /// One line: it's typed into an agent's prompt when the reviewer is already

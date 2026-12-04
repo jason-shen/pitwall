@@ -1,7 +1,9 @@
 //! The Keys tab: API keys kept encrypted behind their own password, and the
 //! dialogs for adding one, typing the password and changing it.
 
-use egui::{pos2, vec2, Align, Align2, Color32, FontId, Id, Key, Layout, RichText, Sense, TextEdit, Ui};
+use egui::{
+    pos2, vec2, Align, Align2, Color32, FontId, Id, Key, Layout, RichText, Sense, TextEdit, Ui,
+};
 
 use super::{Action, ACCENT, AMBER, MUTED, RED, SEL, TEXT};
 use crate::apikeys::{masked, Action as KeyAction, Change};
@@ -24,8 +26,12 @@ fn pw_edit<'a>(value: &'a mut String, hint: &'a str) -> TextEdit<'a> {
 
 fn icon_button(ui: &mut Ui, icon: char, tip: &str) -> egui::Response {
     ui.add(
-        egui::Button::new(RichText::new(icon.to_string()).font(theme::icon_font(13.0)).color(MUTED))
-            .frame(false),
+        egui::Button::new(
+            RichText::new(icon.to_string())
+                .font(theme::icon_font(13.0))
+                .color(MUTED),
+        )
+        .frame(false),
     )
     .on_hover_text(tip)
 }
@@ -68,9 +74,11 @@ pub fn section(ui: &mut Ui, app: &mut App, acts: &mut Vec<Action>) {
     }
     if app.api_keys.keys.is_empty() {
         ui.label(
-            RichText::new(tr("No API keys yet. + adds one; it's encrypted with your password before it's saved."))
-                .small()
-                .color(MUTED),
+            RichText::new(tr(
+                "No API keys yet. + adds one; it's encrypted with your password before it's saved.",
+            ))
+            .small()
+            .color(MUTED),
         );
         if ui.button(tr("Add a key")).clicked() {
             app.keys_open_editor(None);
@@ -92,7 +100,11 @@ pub fn section(ui: &mut Ui, app: &mut App, acts: &mut Vec<Action>) {
 /// First visit: pick the password everything here is encrypted with.
 fn setup(ui: &mut Ui, app: &mut App) {
     ui.add_space(4.0);
-    ui.label(RichText::new(tr("Protect your API keys")).strong().color(TEXT));
+    ui.label(
+        RichText::new(tr("Protect your API keys"))
+            .strong()
+            .color(TEXT),
+    );
     ui.add_space(2.0);
     ui.label(
         RichText::new(tr("Every key is encrypted with this password, and pitwall asks for it whenever you reveal or copy one. A forgotten password can't be recovered."))
@@ -101,7 +113,10 @@ fn setup(ui: &mut Ui, app: &mut App) {
     );
     ui.add_space(8.0);
     let k = &mut app.api_ui;
-    ui.add(pw_edit(&mut k.setup_pw, tr("Password (8 characters or more)")));
+    ui.add(pw_edit(
+        &mut k.setup_pw,
+        tr("Password (8 characters or more)"),
+    ));
     let r = ui.add(pw_edit(&mut k.setup_confirm, tr("Confirm password")));
     let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
     if let Some(e) = &k.setup_error {
@@ -112,7 +127,8 @@ fn setup(ui: &mut Ui, app: &mut App) {
     ui.horizontal(|ui| {
         let set = ui.add_enabled(
             !busy,
-            egui::Button::new(RichText::new(tr("Set password")).color(theme::c::ON_ACCENT)).fill(ACCENT),
+            egui::Button::new(RichText::new(tr("Set password")).color(theme::c::ON_ACCENT))
+                .fill(ACCENT),
         );
         if busy {
             ui.spinner();
@@ -196,7 +212,10 @@ fn row(ui: &mut Ui, app: &mut App, k: &crate::apikeys::ApiKey, acts: &mut Vec<Ac
     ));
     match &revealed {
         Some((value, until)) => {
-            let left = until.saturating_duration_since(std::time::Instant::now()).as_secs() + 1;
+            let left = until
+                .saturating_duration_since(std::time::Instant::now())
+                .as_secs()
+                + 1;
             let g = clip.text(
                 pos2(rect.left() + 24.0, bottom),
                 Align2::LEFT_CENTER,
@@ -255,7 +274,10 @@ fn row(ui: &mut Ui, app: &mut App, k: &crate::apikeys::ApiKey, acts: &mut Vec<Ac
 pub fn confirm_delete(app: &mut App, id: String, name: &str) {
     app.confirm = Some(Confirm::DeleteApiKey {
         id,
-        text: trf!("Delete the API key {name}? It can't be brought back.", name = name),
+        text: trf!(
+            "Delete the API key {name}? It can't be brought back.",
+            name = name
+        ),
     });
 }
 
@@ -292,10 +314,14 @@ fn editor(ctx: &egui::Context, app: &mut App) {
         let ed = app.api_ui.editor.as_mut().unwrap();
         let new = ed.id.is_none();
         ui.label(
-            RichText::new(if new { tr("Add an API key") } else { tr("Edit API key") })
-                .size(16.0)
-                .strong()
-                .color(TEXT),
+            RichText::new(if new {
+                tr("Add an API key")
+            } else {
+                tr("Edit API key")
+            })
+            .size(16.0)
+            .strong()
+            .color(TEXT),
         );
         ui.add_space(8.0);
         egui::Grid::new("api-key-grid")
@@ -319,17 +345,24 @@ fn editor(ctx: &egui::Context, app: &mut App) {
                         .desired_width(f32::INFINITY),
                 );
                 ui.end_row();
-                ui.label(RichText::new(if new { tr("Key") } else { tr("Replace key") }).color(MUTED));
+                ui.label(
+                    RichText::new(if new { tr("Key") } else { tr("Replace key") }).color(MUTED),
+                );
                 ui.horizontal(|ui| {
                     let eye = if ed.show { EYE_OFF } else { EYE };
-                    if icon_button(ui, eye, if ed.show { tr("Hide") } else { tr("Show") }).clicked() {
+                    if icon_button(ui, eye, if ed.show { tr("Hide") } else { tr("Show") }).clicked()
+                    {
                         ed.show = !ed.show;
                     }
                     ui.add(
                         TextEdit::singleline(&mut ed.secret)
                             .password(!ed.show)
                             .font(egui::TextStyle::Monospace)
-                            .hint_text(if new { "sk-…" } else { tr("leave blank to keep the saved key") })
+                            .hint_text(if new {
+                                "sk-…"
+                            } else {
+                                tr("leave blank to keep the saved key")
+                            })
                             .desired_width(f32::INFINITY),
                     );
                 });
@@ -349,7 +382,10 @@ fn editor(ctx: &egui::Context, app: &mut App) {
         ui.add_space(10.0);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
-                .add(egui::Button::new(RichText::new(tr("Save")).color(theme::c::ON_ACCENT)).fill(ACCENT))
+                .add(
+                    egui::Button::new(RichText::new(tr("Save")).color(theme::c::ON_ACCENT))
+                        .fill(ACCENT),
+                )
                 .clicked()
             {
                 save = true;
@@ -400,7 +436,8 @@ fn prompt(ctx: &egui::Context, app: &mut App) {
                 if ui
                     .add_enabled(
                         !busy,
-                        egui::Button::new(RichText::new(verb).color(theme::c::ON_ACCENT)).fill(ACCENT),
+                        egui::Button::new(RichText::new(verb).color(theme::c::ON_ACCENT))
+                            .fill(ACCENT),
                     )
                     .clicked()
                 {
@@ -428,10 +465,18 @@ fn change(ctx: &egui::Context, app: &mut App) {
     let (mut go, mut cancel) = (false, esc);
     modal(ctx, "api-key-change", 400.0, |ui| {
         let c = app.api_ui.change.as_mut().unwrap();
-        ui.label(RichText::new(tr("Change the API keys password")).size(16.0).strong().color(TEXT));
+        ui.label(
+            RichText::new(tr("Change the API keys password"))
+                .size(16.0)
+                .strong()
+                .color(TEXT),
+        );
         ui.add_space(8.0);
         ui.add_enabled(!busy, pw_edit(&mut c.current, tr("Current password")));
-        ui.add_enabled(!busy, pw_edit(&mut c.new, tr("New password (8 characters or more)")));
+        ui.add_enabled(
+            !busy,
+            pw_edit(&mut c.new, tr("New password (8 characters or more)")),
+        );
         let r = ui.add_enabled(!busy, pw_edit(&mut c.confirm, tr("Confirm new password")));
         if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !busy {
             go = true;
@@ -448,8 +493,10 @@ fn change(ctx: &egui::Context, app: &mut App) {
                 if ui
                     .add_enabled(
                         !busy,
-                        egui::Button::new(RichText::new(tr("Change password")).color(theme::c::ON_ACCENT))
-                            .fill(ACCENT),
+                        egui::Button::new(
+                            RichText::new(tr("Change password")).color(theme::c::ON_ACCENT),
+                        )
+                        .fill(ACCENT),
                     )
                     .clicked()
                 {
