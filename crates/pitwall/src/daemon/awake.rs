@@ -118,7 +118,7 @@ mod tests {
     #[test]
     fn holds_while_busy_and_lets_go_after_a_quiet_spell() {
         let tmp = std::env::temp_dir().join(format!("pitwall-awake-{}", std::process::id()));
-        std::env::set_var("PITWALL_HOME", tmp.join("home"));
+        let _home = crate::daemon::test_home(&tmp.join("home"));
         let mut a = Awake::default();
         a.update(false);
         assert!(!a.holding());

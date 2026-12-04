@@ -883,6 +883,17 @@ pub async fn run() -> Result<()> {
     res
 }
 
+/// Point PITWALL_HOME at a test's own folder, for as long as the guard lives.
+/// The variable is the whole process's and tests run in parallel, so without
+/// the lock one test's worktrees land in another's folder and get deleted.
+#[cfg(test)]
+pub(crate) fn test_home(dir: &Path) -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("PITWALL_HOME", dir);
+    g
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -890,7 +901,7 @@ mod tests {
     #[tokio::test]
     async fn a_window_names_the_branch_or_nobody_is_asked() {
         let tmp = std::env::temp_dir().join(format!("pitwall-ask-{}", std::process::id()));
-        std::env::set_var("PITWALL_HOME", tmp.join("home"));
+        let _home = test_home(&tmp.join("home"));
         let (snap_tx, _snap_rx) = mpsc::unbounded_channel();
         let d = Arc::new(Daemon::new(Config::default(), snap_tx));
         let repo = Path::new("/r");

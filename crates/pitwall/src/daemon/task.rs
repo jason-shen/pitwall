@@ -1864,7 +1864,7 @@ mod turn_tests {
         let repo = tmp.join("repo");
         std::fs::create_dir_all(repo.join("sub")).unwrap();
         // The worktree goes under PITWALL_HOME, not your ~/.pitwall.
-        std::env::set_var("PITWALL_HOME", tmp.join("home"));
+        let _home = crate::daemon::test_home(&tmp.join("home"));
         let g = |dir: &Path, args: &[&str]| git(dir, args).unwrap();
         g(&repo, &["init", "-q", "-b", "main"]);
         g(&repo, &["config", "user.email", "t@t"]);
@@ -1936,7 +1936,7 @@ mod turn_tests {
         let _ = std::fs::remove_dir_all(&tmp);
         let repo = tmp.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
-        std::env::set_var("PITWALL_HOME", tmp.join("home"));
+        let _home = crate::daemon::test_home(&tmp.join("home"));
         let g = |dir: &Path, args: &[&str]| git(dir, args).unwrap();
         g(&repo, &["init", "-q", "-b", "main"]);
         g(&repo, &["config", "user.email", "t@t"]);
