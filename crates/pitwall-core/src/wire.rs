@@ -23,6 +23,18 @@ pub async fn write_frame<W: AsyncWrite + Unpin, T: Serialize>(w: &mut W, v: &T) 
 
 /// Returns Ok(None) on clean EOF.
 pub async fn read_frame<R: AsyncRead + Unpin, T: DeserializeOwned>(r: &mut R) -> Result<Option<T>> {
+    match read_raw(r).await? {
+        Some(buf) => Ok(Some(decode(&buf)?)),
+        None => Ok(None),
+    }
+}
+
+pub fn decode<T: DeserializeOwned>(buf: &[u8]) -> Result<T> {
+    rmp_serde::from_slice(buf).context("decode frame")
+}
+
+/// One frame's body, undecoded. Returns Ok(None) on clean EOF.
+pub async fn read_raw<R: AsyncRead + Unpin>(r: &mut R) -> Result<Option<Vec<u8>>> {
     let mut len = [0u8; 4];
     match r.read_exact(&mut len).await {
         Ok(_) => {}
@@ -35,5 +47,5 @@ pub async fn read_frame<R: AsyncRead + Unpin, T: DeserializeOwned>(r: &mut R) ->
     }
     let mut buf = vec![0u8; len];
     r.read_exact(&mut buf).await?;
-    Ok(Some(rmp_serde::from_slice(&buf).context("decode frame")?))
+    Ok(Some(buf))
 }

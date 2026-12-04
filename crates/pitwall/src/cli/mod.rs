@@ -743,6 +743,7 @@ pub async fn dispatch(cmd: Cmd) -> Result<()> {
             global,
             text,
         } => {
+            knows_memory(&client).await?;
             let kind = MemoryKind::parse(&kind).ok_or_else(|| {
                 anyhow!("--kind is one of decision, convention, gotcha, fact, note, handoff")
             })?;
@@ -766,6 +767,7 @@ pub async fn dispatch(cmd: Cmd) -> Result<()> {
             json,
             query,
         } => {
+            knows_memory(&client).await?;
             let query = query.join(" ");
             let list = memories(&client, Some(query.clone()), all, limit).await?;
             if json {
@@ -777,6 +779,7 @@ pub async fn dispatch(cmd: Cmd) -> Result<()> {
             }
         }
         Cmd::Memory { cmd } => {
+            knows_memory(&client).await?;
             memory(
                 &client,
                 cmd.unwrap_or(MemoryCmd::List {
@@ -812,6 +815,19 @@ fn memory_source() -> String {
     match task {
         Some(id) => format!("task:{id}"),
         None => "you".into(),
+    }
+}
+
+/// A daemon from before project memory hangs up on its requests, which
+/// would only say "connection closed".
+async fn knows_memory(client: &Client) -> Result<()> {
+    match client.call(Request::Ping).await? {
+        Response::Pong { version } if version != pitwall_core::VERSION => bail!(
+            "the running pitwall daemon is {version}, older than this pitwall ({}), and has no project memory. \
+             Restart it: `pitwall stop`, and the next pitwall command starts the new one (agents resume where they were)",
+            pitwall_core::VERSION
+        ),
+        _ => Ok(()),
     }
 }
 

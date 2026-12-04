@@ -423,7 +423,7 @@
 "That folder doesn't exist" = "Ce dossier n’existe pas"
 "The agent ticks the brief's steps as it finishes them" = "L’agent coche les étapes du brief au fur et à mesure"
 "the built-in editor" = "l’éditeur intégré"
-"The daemon is running an older build of pitwall. Restart it so terminals follow cd and agents started in them (like claude) show as agents." = "Le daemon exécute une ancienne version de pitwall. Redémarrez-le pour que les terminaux suivent cd et que les agents qui y sont lancés (comme claude) apparaissent comme agents."
+"The daemon is running an older build of pitwall. Restart it to get what this version adds, like project memory; agents resume where they were." = "Le démon exécute une version plus ancienne de pitwall. Redémarrez-le pour profiter des nouveautés de cette version, comme la mémoire du projet ; les agents reprennent là où ils en étaient."
 "The daemon keeps agents and terminals running while this window is closed" = "Le daemon fait tourner les agents et terminaux pendant que cette fenêtre est fermée"
 "the Finder refused" = "le Finder a refusé"
 "the reply had no brief in it (no `# ` title)" = "la réponse ne contenait aucun brief (pas de titre `# `)"
@@ -618,6 +618,7 @@
 "Delete branch…" = "Supprimer la branche…"
 
 # Project memory
+"The pitwall daemon running now is an older build, without project memory. Restart it from the banner in the sidebar; agents resume where they were." = "Le démon pitwall en cours d'exécution est une version plus ancienne, sans mémoire du projet. Redémarrez-le depuis le bandeau de la barre latérale ; les agents reprennent là où ils en étaient."
 "decision" = "décision"
 "convention" = "convention"
 "gotcha" = "piège"

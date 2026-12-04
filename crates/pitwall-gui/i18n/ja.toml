@@ -423,7 +423,7 @@
 "That folder doesn't exist" = "そのフォルダは存在しません"
 "The agent ticks the brief's steps as it finishes them" = "エージェントは完了したステップをブリーフでチェックします"
 "the built-in editor" = "内蔵エディタ"
-"The daemon is running an older build of pitwall. Restart it so terminals follow cd and agents started in them (like claude) show as agents." = "デーモンが古いビルドの pitwall で動いています。再起動すると、ターミナルが cd に追従し、そこで起動したエージェント（claude など）がエージェントとして表示されます。"
+"The daemon is running an older build of pitwall. Restart it to get what this version adds, like project memory; agents resume where they were." = "デーモンは古いビルドの pitwall で動いています。プロジェクトメモリなど、このバージョンの新機能を使うには再起動してください。エージェントは中断したところから再開します。"
 "The daemon keeps agents and terminals running while this window is closed" = "ウインドウを閉じている間も、デーモンがエージェントとターミナルを動かし続けます"
 "the Finder refused" = "Finder に拒否されました"
 "the reply had no brief in it (no `# ` title)" = "返答にブリーフがありません（`# ` の見出しなし）"
@@ -618,6 +618,7 @@
 "Delete branch…" = "ブランチを削除…"
 
 # Project memory
+"The pitwall daemon running now is an older build, without project memory. Restart it from the banner in the sidebar; agents resume where they were." = "現在動いている pitwall デーモンは古いビルドで、プロジェクトメモリがありません。サイドバーのバナーから再起動してください。エージェントは中断したところから再開します。"
 "decision" = "決定"
 "convention" = "規約"
 "gotcha" = "落とし穴"

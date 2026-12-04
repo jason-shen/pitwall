@@ -423,7 +423,7 @@
 "That folder doesn't exist" = "该文件夹不存在"
 "The agent ticks the brief's steps as it finishes them" = "智能体完成每一步后会在简报中勾选"
 "the built-in editor" = "内置编辑器"
-"The daemon is running an older build of pitwall. Restart it so terminals follow cd and agents started in them (like claude) show as agents." = "守护进程运行的是旧版 pitwall。重启它，终端才能跟随 cd，在终端中启动的智能体（如 claude）也才会显示为智能体。"
+"The daemon is running an older build of pitwall. Restart it to get what this version adds, like project memory; agents resume where they were." = "守护进程运行的是旧版 pitwall。重启它以使用这个版本新增的功能，比如项目记忆；智能体会从中断的地方继续。"
 "The daemon keeps agents and terminals running while this window is closed" = "窗口关闭时，守护进程会让智能体和终端继续运行"
 "the Finder refused" = "访达拒绝了操作"
 "the reply had no brief in it (no `# ` title)" = "回复中没有简报（没有 `# ` 标题）"
@@ -618,6 +618,7 @@
 "Delete branch…" = "删除分支…"
 
 # Project memory
+"The pitwall daemon running now is an older build, without project memory. Restart it from the banner in the sidebar; agents resume where they were." = "当前运行的 pitwall 守护进程是旧版本，没有项目记忆。请通过侧边栏的横幅重启它；智能体会从中断的地方继续。"
 "decision" = "决策"
 "convention" = "约定"
 "gotcha" = "坑"

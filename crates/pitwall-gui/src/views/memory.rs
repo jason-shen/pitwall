@@ -45,9 +45,11 @@ pub fn body(
     acts: &mut Vec<Action>,
 ) {
     let root = app.item_dir(item).display().to_string();
+    let connected = app.client.is_some();
     let list = match app.memories_of(&root) {
         Some(m) => m.list.clone(),
-        None => Err(tr("Not connected to the pitwall daemon").to_string()),
+        None if !connected => Err(tr("Not connected to the pitwall daemon").to_string()),
+        None => Err(tr("The pitwall daemon running now is an older build, without project memory. Restart it from the banner in the sidebar; agents resume where they were.").to_string()),
     };
     let r = rect.shrink2(vec2(12.0, 10.0));
     let r = Rect::from_min_size(r.min, vec2(r.width().min(760.0), r.height()));

@@ -423,7 +423,7 @@
 "That folder doesn't exist" = "해당 폴더가 없습니다"
 "The agent ticks the brief's steps as it finishes them" = "에이전트가 단계를 마칠 때마다 브리프에 체크합니다"
 "the built-in editor" = "내장 편집기"
-"The daemon is running an older build of pitwall. Restart it so terminals follow cd and agents started in them (like claude) show as agents." = "데몬이 이전 빌드의 pitwall를 실행 중입니다. 다시 시작하면 터미널이 cd를 따라가고, 터미널에서 시작한 에이전트(claude 등)가 에이전트로 표시됩니다."
+"The daemon is running an older build of pitwall. Restart it to get what this version adds, like project memory; agents resume where they were." = "데몬이 이전 빌드의 pitwall로 실행 중입니다. 프로젝트 메모리 등 이 버전의 새 기능을 쓰려면 다시 시작하세요. 에이전트는 하던 곳에서 이어서 합니다."
 "The daemon keeps agents and terminals running while this window is closed" = "창을 닫아도 데몬이 에이전트와 터미널을 계속 실행합니다"
 "the Finder refused" = "Finder가 거부했습니다"
 "the reply had no brief in it (no `# ` title)" = "응답에 브리프가 없습니다 (`# ` 제목 없음)"
@@ -618,6 +618,7 @@
 "Delete branch…" = "브랜치 삭제…"
 
 # Project memory
+"The pitwall daemon running now is an older build, without project memory. Restart it from the banner in the sidebar; agents resume where they were." = "지금 실행 중인 pitwall 데몬은 이전 빌드라 프로젝트 메모리가 없습니다. 사이드바의 배너에서 다시 시작하세요. 에이전트는 하던 곳에서 이어서 합니다."
 "decision" = "결정"
 "convention" = "규칙"
 "gotcha" = "함정"

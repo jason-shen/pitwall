@@ -74,7 +74,30 @@ async fn handle_conn(d: Arc<Daemon>, stream: UnixStream) -> Result<()> {
         subscription: Mutex::new(None),
     });
 
-    while let Some(frame) = wire::read_frame::<_, ClientFrame>(&mut rd).await? {
+    while let Some(buf) = wire::read_raw(&mut rd).await? {
+        let frame: ClientFrame = match wire::decode(&buf) {
+            Ok(f) => f,
+            Err(e) => {
+                // A newer app or CLI asking for something this build doesn't
+                // have. Hanging up would have it reconnect and ask again, so
+                // answer it and keep the connection.
+                #[derive(serde::Deserialize)]
+                struct Id {
+                    req: u64,
+                }
+                let Ok(Id { req }) = wire::decode::<Id>(&buf) else {
+                    return Err(e);
+                };
+                let _ = conn.tx.send(ServerFrame::Reply {
+                    req,
+                    body: Response::Error(format!(
+                        "this pitwall daemon ({}) doesn't know that request; restart it to run the version you installed",
+                        pitwall_core::VERSION
+                    )),
+                });
+                continue;
+            }
+        };
         let (d, conn) = (d.clone(), conn.clone());
         // Keystrokes must stay ordered, so handle Input inline; everything else concurrently.
         if matches!(frame.body, Request::Input { .. } | Request::Resize { .. }) {
@@ -605,5 +628,60 @@ fn nix_kill_self() -> std::io::Result<()> {
         Ok(())
     } else {
         Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pitwall_core::config::Config;
+
+    // A newer app sending this daemon a request it doesn't have used to get
+    // the connection closed, and the app reconnected and asked again in a
+    // loop with every terminal blank.
+    #[tokio::test]
+    async fn a_request_it_doesnt_know_is_answered_and_the_connection_kept() {
+        let tmp = std::env::temp_dir().join(format!("pitwall-unknown-{}", std::process::id()));
+        let _home = crate::daemon::test_home(&tmp.join("home"));
+        let (snap_tx, _snap_rx) = mpsc::unbounded_channel();
+        let d = Arc::new(Daemon::new(Config::default(), snap_tx));
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        tokio::spawn(handle_conn(d, theirs));
+        let (mut rd, mut wr) = ours.into_split();
+
+        #[derive(serde::Serialize)]
+        enum Later {
+            FromLater { x: u32 },
+        }
+        #[derive(serde::Serialize)]
+        struct Frame {
+            req: u64,
+            body: Later,
+        }
+        wire::write_frame(
+            &mut wr,
+            &Frame {
+                req: 7,
+                body: Later::FromLater { x: 1 },
+            },
+        )
+        .await
+        .unwrap();
+        match wire::read_frame::<_, ServerFrame>(&mut rd).await.unwrap() {
+            Some(ServerFrame::Reply {
+                req: 7,
+                body: Response::Error(_),
+            }) => {}
+            other => panic!("{other:?}"),
+        }
+
+        wire::write_frame(&mut wr, &ClientFrame { req: 8, body: Request::Ping })
+            .await
+            .unwrap();
+        match wire::read_frame::<_, ServerFrame>(&mut rd).await.unwrap() {
+            Some(ServerFrame::Reply { req: 8, body: Response::Pong { .. } }) => {}
+            other => panic!("{other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

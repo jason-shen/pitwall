@@ -744,7 +744,7 @@ fn sidebar(ui: &mut Ui, app: &mut App, acts: &mut Vec<Action>) {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.label(
-                            RichText::new(tr("The daemon is running an older build of pitwall. Restart it so terminals follow cd and agents started in them (like claude) show as agents."))
+                            RichText::new(tr("The daemon is running an older build of pitwall. Restart it to get what this version adds, like project memory; agents resume where they were."))
                                 .small()
                                 .color(AMBER),
                         );

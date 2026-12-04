@@ -704,6 +704,8 @@ pub struct App {
     pub marks: Marks,
     /// The `pitwall` binary was rebuilt after the running daemon started.
     pub daemon_outdated: bool,
+    /// What the daemon said it is when we connected.
+    pub daemon_version: Option<String>,
     /// Set from a disconnect until the next connect: Some(true) when you
     /// asked for the restart, Some(false) when the daemon went away.
     reconnecting: Option<bool>,
@@ -892,6 +894,7 @@ impl App {
             marks: Marks::default(),
             done_unseen: Default::default(),
             daemon_outdated: false,
+            daemon_version: None,
             reconnecting: None,
             git_inflight: false,
             last_git: Instant::now() - Duration::from_secs(60),
@@ -2052,8 +2055,10 @@ impl App {
                     client,
                     tasks,
                     approvals,
+                    version,
                 } => {
                     self.client = Some(client);
+                    self.daemon_version = version;
                     // The disconnect's toast would otherwise sit there until
                     // it timed out, saying the opposite of what's true.
                     match self.reconnecting.take() {
@@ -2561,7 +2566,18 @@ impl App {
 
     /// A project's memories, fetching them when they're not here yet or
     /// changed since.
+    /// A daemon from before project memory hangs up on its requests, and the
+    /// window would reconnect and ask again forever, its terminals blank.
+    pub fn daemon_has_memory(&self) -> bool {
+        self.client.is_some()
+            && !self.daemon_outdated
+            && self.daemon_version.as_deref() == Some(pitwall_core::VERSION)
+    }
+
     pub fn memories_of(&mut self, root: &str) -> Option<&MemList> {
+        if !self.daemon_has_memory() {
+            return None;
+        }
         let fetch = match self.memories.get(root) {
             None => true,
             Some(m) => m.dirty && !m.loading,
@@ -2676,7 +2692,13 @@ impl App {
     /// True when the daemon predates live working directories, so the sidebar
     /// can't follow `cd`. Running shells always get one from a current daemon.
     pub fn daemon_stale(&self) -> bool {
-        if self.client.is_some() && self.daemon_outdated {
+        if self.client.is_some()
+            && (self.daemon_outdated
+                || self
+                    .daemon_version
+                    .as_deref()
+                    .is_some_and(|v| v != pitwall_core::VERSION))
+        {
             return true;
         }
         let mut shells = self
