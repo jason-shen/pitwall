@@ -423,6 +423,26 @@ h4 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.
 .icons span { font: 700 11px var(--mono); padding: 5px 8px; border-radius: 7px; background: var(--card-2); }
 .icons .rs { color: #dea584; } .icons .ts { color: #519aba; } .icons .py { color: #ffbc03; } .icons .go { color: #00add8; } .icons .md { color: #8b93a1; }
 
+/* Project memory */
+.memory { background: linear-gradient(180deg, transparent, rgba(46,196,182,0.04) 40%, transparent); }
+.memory-grid { max-width: var(--wrap); margin: 0 auto; display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 20px; align-items: start; }
+.memory-grid > * { min-width: 0; }
+.memory-grid .term pre { font-size: 13px; }
+.term .d { color: var(--dim); }
+.mock-memory { padding: 22px; }
+.mem-head { font-weight: 600; margin: 4px 0 12px; }
+.mem-head em { font-style: normal; font-weight: 400; font-size: 13px; color: var(--dim); margin-left: 8px; }
+.mem { padding: 14px 16px; border-radius: 12px; background: var(--card-2); margin-bottom: 10px; }
+.mem p { font-size: 15px; margin: 6px 0; }
+.mem small { display: block; font: 400 12px var(--mono); color: var(--muted); }
+.mem.stale small { color: var(--amber); }
+.kind { font: 500 12px var(--mono); color: var(--teal); }
+.kind-amber { color: var(--amber); }
+.mem-acts { display: flex; gap: 8px; margin-top: 12px; }
+.memory .trio { margin-top: 28px; }
+.memory-note { max-width: var(--wrap); margin: 28px auto 0; text-align: center; font-size: 15px; color: var(--dim); }
+.beta { font: 600 11px var(--mono); color: var(--teal); background: rgba(46,196,182,0.14); padding: 2px 7px; border-radius: 6px; vertical-align: 3px; margin-left: 4px; }
+
 @media (max-width: 960px) {
   section { padding: 88px 20px; }
   .hero { grid-template-columns: 1fr; padding-top: 64px; }
@@ -435,7 +455,7 @@ h4 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.
   .trio, .grid { grid-template-columns: 1fr 1fr; }
   .tile-wide { grid-column: span 2; padding: 32px; }
   .denied em, .approval-btns { margin-left: 0; }
-  .remote-grid { grid-template-columns: 1fr; }
+  .remote-grid, .memory-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
   body { font-size: 16px; }

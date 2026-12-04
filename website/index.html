@@ -25,6 +25,7 @@
   <nav class="nav-links">
     <a href="#loop">How it works</a>
     <a href="#safety">Safety</a>
+    <a href="#memory">Memory</a>
     <a href="#remotes">Remotes</a>
     <a href="#terminal">Terminal</a>
     <a href="https://github.com/jason-shen/pitwall">GitHub</a>
@@ -75,7 +76,7 @@
       <li>An editor for the fixes</li>
       <li>Your head, for who's waiting on you</li>
     </ul>
-    <p class="mess-tail">Agents edit the same checkout and trip over each other. Reviewing means reading a diff and retyping your notes into a prompt.<br><strong>pitwall puts the whole loop in one window.</strong></p>
+    <p class="mess-tail">Agents edit the same checkout and trip over each other. Every new session starts out knowing nothing the last one learned. Reviewing means reading a diff and retyping your notes into a prompt.<br><strong>pitwall puts the whole loop in one window.</strong></p>
   </section>
 
   <section class="loop" id="loop">
@@ -110,7 +111,7 @@
       <div class="step-copy">
         <span class="num">02</span>
         <h3>Hand it to an agent.</h3>
-        <p>Every agent starts on its own git worktree and branch. Run as many as you like: they never touch your checkout or each other's. The agent ticks off each step of the brief as it goes.</p>
+        <p>Every agent starts on its own git worktree and branch. Run as many as you like: they never touch your checkout or each other's. The agent ticks off each step of the brief as it goes. Type <code>claude</code> or <code>codex</code> into any pitwall terminal and it gets a worktree too, on a branch you name.</p>
       </div>
       <div class="mock mock-tree">
         <div class="branch trunk"><span class="node"></span><b>main</b><em>your checkout · untouched</em></div>
@@ -159,7 +160,7 @@
       <div class="step-copy">
         <span class="num">05</span>
         <h3>Accept. Merged.</h3>
-        <p>One step commits what the agent left, merges its branch into the branch you pick, and offers to clean up the worktree, snapshots and branch. pitwall checks your checkout is clean first, so nothing lands on top of your own work.</p>
+        <p>One step commits what the agent left, merges its branch into the branch you pick, and offers to clean up the worktree, snapshots and branch. pitwall checks your checkout is clean first, so nothing lands on top of your own work. Removing a worktree never throws work away: what's left is committed first, and a branch that isn't merged stays listed until you merge or delete it.</p>
       </div>
       <div class="mock mock-accept">
         <div class="accept-title"><span class="check">✓</span> Accept fix-login</div>
@@ -222,6 +223,72 @@
   <span class="m">[message from agent reviewer]</span> Looks right. Two small
   notes on the cookie flags, left as comments.</pre>
     </div>
+  </section>
+
+  <section class="memory" id="memory">
+    <div class="section-head">
+      <p class="kicker">Project memory</p>
+      <h2 class="big">Every session starts <span class="grad">knowing the project.</span></h2>
+      <p class="sub">Decisions, conventions, gotchas, where the branch left off. pitwall keeps what agents learn about a project and hands the next session only what it needs, without stuffing the whole history into its context.</p>
+    </div>
+
+    <div class="memory-grid">
+      <div class="term reveal">
+        <div class="window-bar"><i></i><i></i><i></i><span>handed to the session as it starts</span></div>
+<pre><span class="t">&lt;pitwall-memory project="app"&gt;</span>
+<span class="m">Always true here:</span>
+- [convention] Comments explain constraints, never
+  restate the code <span class="d">#2</span>
+- [gotcha] Release builds need cargo zigbuild for
+  musl <span class="d">(Makefile) #1</span>
+
+<span class="m">Where work on fix-login left off (2h ago):</span>
+SameSite is fixed and tested. Expiry in is_valid()
+is next; use util::time so tests can fake the clock.
+
+<span class="m">Also working in this project now:</span>
+- reviewer (claude): checking the login fix
+<span class="t">&lt;/pitwall-memory&gt;</span></pre>
+      </div>
+
+      <div class="mock mock-memory reveal">
+        <div class="mock-bar"><span class="path">app › Memory</span><span class="pill pill-amber">2 to review</span></div>
+        <div class="mem-head">To review <em>learned from sessions</em></div>
+        <div class="mem">
+          <span class="kind">decision</span>
+          <p>Sessions are checked against the clock in <code>util::time</code>, never <code>SystemTime</code>, so tests can fake it.</p>
+          <small>src/auth.rs · learned from session fix-login · 12m ago</small>
+          <div class="mem-acts"><span class="btn-mini btn-mini-go">Keep</span><span class="btn-mini">Edit</span><span class="btn-mini btn-mini-no">Discard</span></div>
+        </div>
+        <div class="mem">
+          <span class="kind kind-amber">gotcha</span>
+          <p>Safari drops a SameSite=Strict cookie on the OAuth redirect back.</p>
+          <small>learned from session fix-login · 12m ago</small>
+          <div class="mem-acts"><span class="btn-mini btn-mini-go">Keep</span><span class="btn-mini">Edit</span><span class="btn-mini btn-mini-no">Discard</span></div>
+        </div>
+        <div class="mem stale">
+          <span class="kind">fact</span>
+          <p>Staging resets every night at 02:00 UTC.</p>
+          <small>deploy/reset.sh · possibly out of date: its files changed</small>
+        </div>
+      </div>
+    </div>
+
+    <div class="trio">
+      <div class="tile reveal">
+        <h4>Handed out in layers</h4>
+        <p>Pinned notes and the branch's handoff when a session starts. Notes that match your prompt as you type, each one once. The rest on request with <code>pitwall recall</code>.</p>
+      </div>
+      <div class="tile reveal">
+        <h4>It learns, you decide</h4>
+        <p>When a session compacts or ends, a small model reads what's new in the transcript and suggests what to keep. Nothing reaches an agent until you keep it.</p>
+      </div>
+      <div class="tile reveal">
+        <h4>Knows when it's stale</h4>
+        <p>A note about files is flagged once those files change in git, so an agent checks it before relying on it.</p>
+      </div>
+    </div>
+    <p class="memory-note">Kept on your machine in SQLite, readable only by you, with secrets scrubbed before anything is saved. Searching 20,000 memories takes under a millisecond.</p>
   </section>
 
   <section class="remotes" id="remotes">
@@ -299,6 +366,9 @@
         <div class="icons"><span class="rs">rs</span><span class="ts">ts</span><span class="py">py</span><span class="go">go</span><span class="md">md</span></div>
       </div>
       <div class="tile reveal"><h4>Starts clean</h4><p>No stray shell at launch. Projects, Remotes and Keys each get a tab in the sidebar.</p></div>
+      <div class="tile reveal"><h4>Repos inside repos</h4><p>A clone or submodule in a subfolder stays in its project. Terminals in it show that repo's changes, branches and commits.</p></div>
+      <div class="tile reveal"><h4>Awake while agents work</h4><p>The computer doesn't idle-sleep halfway through a task. The screen still turns off, and it sleeps a minute after the last agent stops.</p></div>
+      <div class="tile reveal"><h4>Tiller hosts <span class="beta">beta</span></h4><p>The tmux sessions of machines running tillerd, as terminal cards. Over SSH, or WebRTC when SSH can't reach them.</p></div>
     </div>
   </section>
 

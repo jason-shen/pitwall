@@ -25,6 +25,7 @@
   <nav class="nav-links">
     <a href="#loop">工作流程</a>
     <a href="#safety">安全</a>
+    <a href="#memory">记忆</a>
     <a href="#remotes">远程</a>
     <a href="#terminal">终端</a>
     <a href="https://github.com/jason-shen/pitwall">GitHub</a>
@@ -75,7 +76,7 @@
       <li>用编辑器修修补补</li>
       <li>用脑子记谁在等你</li>
     </ul>
-    <p class="mess-tail">智能体改的是同一份代码，互相踩脚。审查就是读完 diff，再把意见重新敲进提示词。<br><strong>pitwall 把整个流程放进一个窗口。</strong></p>
+    <p class="mess-tail">智能体改的是同一份代码，互相踩脚。每个新会话都从零开始，上一个会话学到的东西全都不知道。审查就是读完 diff，再把意见重新敲进提示词。<br><strong>pitwall 把整个流程放进一个窗口。</strong></p>
   </section>
 
   <section class="loop" id="loop">
@@ -110,7 +111,7 @@
       <div class="step-copy">
         <span class="num">02</span>
         <h3>交给智能体。</h3>
-        <p>每个智能体都在自己的 git 工作树和分支上开始。想跑多少就跑多少：它们既不会碰你的代码，也不会碰彼此的。智能体会边做边勾掉简报里的每一步。</p>
+        <p>每个智能体都在自己的 git 工作树和分支上开始。想跑多少就跑多少：它们既不会碰你的代码，也不会碰彼此的。智能体会边做边勾掉简报里的每一步。在任何 pitwall 终端里直接输入 <code>claude</code> 或 <code>codex</code>，它也会得到自己的工作树，分支名由你来定。</p>
       </div>
       <div class="mock mock-tree">
         <div class="branch trunk"><span class="node"></span><b>main</b><em>你的代码 · 原封不动</em></div>
@@ -159,7 +160,7 @@
       <div class="step-copy">
         <span class="num">05</span>
         <h3>接受，合并完成。</h3>
-        <p>一步提交智能体留下的改动，把它的分支合并到你选择的分支，再顺手提议清理工作树、快照和分支。pitwall 会先确认你的代码是干净的，所以不会有东西落在你自己的改动上。</p>
+        <p>一步提交智能体留下的改动，把它的分支合并到你选择的分支，再顺手提议清理工作树、快照和分支。pitwall 会先确认你的代码是干净的，所以不会有东西落在你自己的改动上。移除工作树也不会丢掉任何成果：剩下的改动会先提交，没合并的分支会一直列着，直到你合并或删除它。</p>
       </div>
       <div class="mock mock-accept">
         <div class="accept-title"><span class="check">✓</span> 接受 fix-login</div>
@@ -222,6 +223,72 @@
   <span class="m">[message from agent reviewer]</span> 看起来没问题。cookie 的
   标志位有两处小意见，已经留言了。</pre>
     </div>
+  </section>
+
+  <section class="memory" id="memory">
+    <div class="section-head">
+      <p class="kicker">项目记忆</p>
+      <h2 class="big">每个会话一开始<span class="grad">就了解这个项目。</span></h2>
+      <p class="sub">决策、约定、坑、分支做到了哪里。pitwall 记住智能体对项目的了解，只把下一个会话需要的交给它，不会把整段历史塞进上下文。</p>
+    </div>
+
+    <div class="memory-grid">
+      <div class="term reveal">
+        <div class="window-bar"><i></i><i></i><i></i><span>会话开始时交给它的内容</span></div>
+<pre><span class="t">&lt;pitwall-memory project="app"&gt;</span>
+<span class="m">Always true here:</span>
+- [convention] Comments explain constraints, never
+  restate the code <span class="d">#2</span>
+- [gotcha] Release builds need cargo zigbuild for
+  musl <span class="d">(Makefile) #1</span>
+
+<span class="m">Where work on fix-login left off (2h ago):</span>
+SameSite is fixed and tested. Expiry in is_valid()
+is next; use util::time so tests can fake the clock.
+
+<span class="m">Also working in this project now:</span>
+- reviewer (claude): checking the login fix
+<span class="t">&lt;/pitwall-memory&gt;</span></pre>
+      </div>
+
+      <div class="mock mock-memory reveal">
+        <div class="mock-bar"><span class="path">app › 记忆</span><span class="pill pill-amber">2 条待审阅</span></div>
+        <div class="mem-head">待审阅 <em>从会话中学到的</em></div>
+        <div class="mem">
+          <span class="kind">决策</span>
+          <p>会话过期一律用 <code>util::time</code> 里的时钟判断，不用 <code>SystemTime</code>，这样测试可以伪造时间。</p>
+          <small>src/auth.rs · 从会话 fix-login 学到 · 12 分钟前</small>
+          <div class="mem-acts"><span class="btn-mini btn-mini-go">保留</span><span class="btn-mini">编辑</span><span class="btn-mini btn-mini-no">丢弃</span></div>
+        </div>
+        <div class="mem">
+          <span class="kind kind-amber">坑</span>
+          <p>Safari 在 OAuth 回跳时会丢掉 SameSite=Strict 的 cookie。</p>
+          <small>从会话 fix-login 学到 · 12 分钟前</small>
+          <div class="mem-acts"><span class="btn-mini btn-mini-go">保留</span><span class="btn-mini">编辑</span><span class="btn-mini btn-mini-no">丢弃</span></div>
+        </div>
+        <div class="mem stale">
+          <span class="kind">事实</span>
+          <p>预发布环境每晚 02:00 UTC 重置。</p>
+          <small>deploy/reset.sh · 可能已过时：相关文件有改动</small>
+        </div>
+      </div>
+    </div>
+
+    <div class="trio">
+      <div class="tile reveal">
+        <h4>分层交付</h4>
+        <p>会话开始时给置顶的笔记和这个分支的交接；你输入时给与提示词匹配的笔记，每条只给一次；其余的用 <code>pitwall recall</code> 按需查找。</p>
+      </div>
+      <div class="tile reveal">
+        <h4>它来学，你来定</h4>
+        <p>会话压缩或结束时，一个小模型会读完记录里新增的部分，提出值得保留的内容。你点了保留，它才会交给智能体。</p>
+      </div>
+      <div class="tile reveal">
+        <h4>知道自己何时过时</h4>
+        <p>关于某些文件的笔记，在这些文件于 git 中改动后会被标记，智能体会先核实再采用。</p>
+      </div>
+    </div>
+    <p class="memory-note">保存在你本机的 SQLite 里，只有你能读取，存入前会先抹掉密钥。在 20,000 条记忆里搜索不到一毫秒。</p>
   </section>
 
   <section class="remotes" id="remotes">
@@ -299,6 +366,9 @@
         <div class="icons"><span class="rs">rs</span><span class="ts">ts</span><span class="py">py</span><span class="go">go</span><span class="md">md</span></div>
       </div>
       <div class="tile reveal"><h4>干净地启动</h4><p>启动时不会多开一个 shell。项目、远程和密钥在侧边栏里各占一个标签页。</p></div>
+      <div class="tile reveal"><h4>仓库里的仓库</h4><p>子文件夹里的克隆或子模块仍留在原项目中。在里面的终端会显示那个仓库自己的改动、分支和提交。</p></div>
+      <div class="tile reveal"><h4>智能体工作时不休眠</h4><p>任务做到一半，电脑不会因闲置而睡眠。屏幕照常熄灭，最后一个智能体停下一分钟后才会睡眠。</p></div>
+      <div class="tile reveal"><h4>Tiller 主机 <span class="beta">beta</span></h4><p>运行 tillerd 的机器上的 tmux 会话，以终端卡片打开。走 SSH，SSH 连不上时走 WebRTC。</p></div>
     </div>
   </section>
 
