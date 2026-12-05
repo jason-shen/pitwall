@@ -8,6 +8,7 @@ pub mod hook;
 pub mod memory;
 pub mod ops;
 pub mod redact;
+pub mod review;
 pub mod server;
 pub mod snapshot;
 pub mod task;
@@ -343,6 +344,55 @@ impl Daemon {
         if first_turn {
             self.save();
         }
+    }
+
+    /// Type `line` into an agent's prompt and submit it. It's logged and
+    /// shown as a message from `from` (None: you) saying `text`.
+    pub async fn deliver(
+        &self,
+        t: &Arc<Task>,
+        from: Option<String>,
+        line: &str,
+        text: String,
+    ) -> Result<()> {
+        // The Return would pick an option on a prompt it's waiting on.
+        if matches!(t.info().status, TaskStatus::Waiting { .. }) {
+            bail!("{} is waiting on a prompt; answer that first", t.id);
+        }
+        let _turn = t.typing.lock().await;
+        t.state.lock().unwrap().open_turn();
+        t.write(line.as_bytes())?;
+        // A Return in the same write reads as part of a paste to TUIs
+        // like Claude Code, which then don't submit it.
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        // A permission prompt that came up in the meantime would take the
+        // Return as "yes". Leave the text typed and say so instead.
+        let info = t.info();
+        if matches!(info.status, TaskStatus::Waiting { .. }) || info.pending_approvals > 0 {
+            bail!(
+                "{} started waiting on a prompt; the message is typed but not sent",
+                t.id
+            );
+        }
+        t.write(b"\r")?;
+        let to_dir = Some(home_of(&info));
+        let from_dir = from
+            .as_deref()
+            .and_then(|f| self.task(f).ok())
+            .map(|f| home_of(&f.info()));
+        self.audit.log(serde_json::json!({
+            "source": "agent", "event": "message", "from": from, "to": t.id, "text": text,
+            "from_dir": from_dir, "to_dir": to_dir,
+        }));
+        self.emit(Push::Message {
+            from,
+            to: t.id.clone(),
+            text,
+            at_unix: chrono::Utc::now().timestamp(),
+            from_dir,
+            to_dir,
+        });
+        Ok(())
     }
 
     /// Claude's Stop hook: a turn really did end, whatever started it.
@@ -709,6 +759,7 @@ async fn ticker(d: Arc<Daemon>) {
                 // mid-turn (a long tool call) and still be at it.
                 if turn_end && t.agent_cfg.hooks.is_none() {
                     t.state.lock().unwrap().close_turn();
+                    review::after_turn(&d, &t);
                 }
                 d.set_status(&t, n);
                 if turn_end && d.cfg.snapshots.auto {
@@ -927,6 +978,14 @@ pub(crate) fn test_home(dir: &Path) -> std::sync::MutexGuard<'static, ()> {
     g
 }
 
+/// The folder a task's work belongs to: its repo, or where it is now.
+fn home_of(t: &pitwall_core::proto::TaskInfo) -> String {
+    t.repo
+        .clone()
+        .or_else(|| t.live_cwd.clone())
+        .unwrap_or_else(|| t.cwd.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -972,3 +1031,4 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }
+

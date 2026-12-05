@@ -79,6 +79,12 @@ pub struct Settings {
     pub tiller_hosts: Vec<pitwall_core::tiller::TillerHost>,
     /// Agent each project's reviewer runs.
     pub reviewer_agent: String,
+    /// The daemon reviews an agent's worktree each time it finishes a turn
+    /// with changes. Read by the daemon from config.toml.
+    pub review_agents: bool,
+    /// What a review finds goes straight back to the agent, without asking
+    /// you first. New agents start with this; each can be changed.
+    pub review_auto: bool,
     /// The old card-keys modifier, read once to seed the card keys in
     /// `[keys]`; the keys themselves are what count now.
     #[serde(skip_serializing)]
@@ -188,6 +194,8 @@ impl Default for Settings {
             tiller: false,
             tiller_hosts: vec![],
             reviewer_agent: "claude".into(),
+            review_agents: true,
+            review_auto: false,
             tile_mod: Default::default(),
             tabs_bottom: false,
             snippets: vec![],

@@ -1,0 +1,462 @@
+//! Reviewing an agent's work each time it finishes a turn with changes: a
+//! reviewer checks the change against what you asked for, and what it finds
+//! goes back to the agent, through you or straight to it, until a review
+//! passes. Runs here rather than in the app so an agent on auto keeps
+//! going with the window closed.
+
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{anyhow, bail, Context, Result};
+use pitwall_core::proto::{ReviewInfo, ReviewState, TaskStatus};
+use pitwall_core::review;
+use tokio::io::AsyncWriteExt;
+
+use super::task::Task;
+use super::Daemon;
+
+/// Findings handed straight back this many times in a row, then you're asked:
+/// two models can disagree forever.
+pub const AUTO_ROUNDS: u32 = 5;
+/// A turn has to stay ended this long. You answering the agent straight
+/// away shouldn't start a review of half-done work.
+const SETTLE: Duration = Duration::from_secs(8);
+/// The most diff put in the prompt; past it, the reviewer reads the files.
+const MAX_DIFF: usize = 120_000;
+const MAX_ASKED: usize = 30_000;
+
+#[derive(Default)]
+pub struct Track {
+    pub info: Option<ReviewInfo>,
+    /// The change last reviewed, so a turn that changed nothing isn't
+    /// reviewed again.
+    reviewed: Option<u64>,
+    running: bool,
+    /// Counts turn ends, so a review waiting out SETTLE knows another came.
+    turn: u64,
+    /// The agent's session transcript, from its hooks.
+    pub transcript: Option<PathBuf>,
+}
+
+/// On unless turned off in Settings.
+fn enabled() -> bool {
+    pitwall_core::config::app_flag("review_agents").unwrap_or(true)
+}
+
+/// Whether a new agent hands findings back without asking, when nobody
+/// chose for it.
+pub fn auto_default() -> bool {
+    pitwall_core::config::app_flag("review_auto").unwrap_or(false)
+}
+
+pub fn after_turn(d: &Arc<Daemon>, t: &Arc<Task>) {
+    if t.host.is_some() || !enabled() || t.review_place().is_none() {
+        return;
+    }
+    let turn = {
+        let mut r = t.review.lock().unwrap();
+        r.turn += 1;
+        r.turn
+    };
+    let (d, t) = (d.clone(), t.clone());
+    tokio::spawn(async move {
+        tokio::time::sleep(SETTLE).await;
+        if let Err(e) = run(&d, &t, turn).await {
+            tracing::warn!("review of {}: {e:#}", t.id);
+            set(&d, &t, |r| {
+                r.state = ReviewState::Failed;
+                r.note = Some(format!("{e:#}"));
+            });
+        }
+        t.review.lock().unwrap().running = false;
+    });
+}
+
+async fn run(d: &Arc<Daemon>, t: &Arc<Task>, turn: u64) -> Result<()> {
+    let info = t.info();
+    let idle = matches!(info.status, TaskStatus::Idle) && info.turn_done;
+    // Someone has to be there to fix what it finds.
+    if !idle || !pitwall_core::agents::is_agent(&info) {
+        return Ok(());
+    }
+    let Some((cwd, project, base)) = t.review_place() else {
+        return Ok(());
+    };
+    {
+        let mut r = t.review.lock().unwrap();
+        let waiting = r
+            .info
+            .as_ref()
+            .is_some_and(|i| i.state == ReviewState::Findings);
+        if r.turn != turn || r.running || waiting {
+            return Ok(());
+        }
+        r.running = true;
+    }
+    let (c2, b2) = (cwd.clone(), base.clone());
+    let (diff, stat) = tokio::task::spawn_blocking(move || {
+        let diff = pitwall_core::git::diff(&c2, &pitwall_core::git::DiffMode::Base(b2.clone()), None)
+            .unwrap_or_default();
+        let stat = std::process::Command::new("git")
+            .args(["diff", "--stat", &b2])
+            .current_dir(&c2)
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+            .unwrap_or_default();
+        (diff, stat)
+    })
+    .await?;
+    if diff.trim().is_empty() {
+        return Ok(());
+    }
+    let print = {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        diff.hash(&mut h);
+        h.finish()
+    };
+    if t.review.lock().unwrap().reviewed == Some(print) {
+        return Ok(());
+    }
+    set(d, t, |r| {
+        r.state = ReviewState::Reviewing;
+        r.note = None;
+    });
+
+    let prompt = prompt(&objective(t), last_said(t).as_deref(), &diff, &stat);
+    let reply = ask(d, &cwd, &prompt).await?;
+    let (pass, text) = review::verdict(&reply);
+    let path = tokio::task::spawn_blocking(move || -> Result<PathBuf> {
+        review::ignore_folder(&project)?;
+        std::fs::create_dir_all(review::dir(&project))?;
+        let path = review::next_path(&project);
+        std::fs::write(&path, text)?;
+        Ok(path)
+    })
+    .await??;
+    t.review.lock().unwrap().reviewed = Some(print);
+    let shown = path.display().to_string();
+    d.audit.log(serde_json::json!({
+        "source": "review", "event": "reviewed", "task": t.id, "pass": pass, "path": shown,
+    }));
+
+    if pass {
+        set(d, t, |r| {
+            r.state = ReviewState::Passed;
+            r.round = 0;
+            r.path = Some(shown.clone());
+        });
+        return Ok(());
+    }
+    let round = t.review.lock().unwrap().info.as_ref().map_or(0, |i| i.round) + 1;
+    let auto = t.review_auto.load(std::sync::atomic::Ordering::Relaxed);
+    set(d, t, |r| {
+        r.round = round;
+        r.path = Some(shown.clone());
+        r.state = ReviewState::Findings;
+        if auto && round > AUTO_ROUNDS {
+            r.note = Some(format!(
+                "{AUTO_ROUNDS} reviews in a row found something; have a look yourself"
+            ));
+        }
+    });
+    if auto && round <= AUTO_ROUNDS {
+        hand_back(d, t).await?;
+    }
+    Ok(())
+}
+
+/// Type the latest review into the agent's prompt as something to fix.
+pub async fn hand_back(d: &Arc<Daemon>, t: &Arc<Task>) -> Result<()> {
+    let (path, round) = {
+        let r = t.review.lock().unwrap();
+        let i = r.info.as_ref().ok_or_else(|| anyhow!("{} has no review", t.id))?;
+        (i.path.clone().unwrap_or_default(), i.round)
+    };
+    let line = format!(
+        "[pitwall review {round}] A reviewer checked your work against what was asked and found \
+         things to fix. They're in {path}. Read it, fix what's right, and say which findings you \
+         left alone and why. pitwall reviews the work again when you're done."
+    );
+    let text = format!("review {round} is in {path}; fix what it found");
+    if let Err(e) = d.deliver(t, Some("reviewer".into()), &line, text).await {
+        set(d, t, |r| r.note = Some(format!("couldn't hand it back: {e:#}")));
+        return Err(e);
+    }
+    set(d, t, |r| {
+        r.state = ReviewState::HandedBack;
+        r.note = None;
+    });
+    Ok(())
+}
+
+/// What you decided about findings that were waiting on you.
+pub async fn answer(d: &Arc<Daemon>, t: &Arc<Task>, send: bool, auto: bool) -> Result<()> {
+    let waiting = t
+        .review
+        .lock()
+        .unwrap()
+        .info
+        .as_ref()
+        .is_some_and(|i| i.state == ReviewState::Findings);
+    if !waiting {
+        bail!("{} has no review waiting on you", t.id);
+    }
+    if auto {
+        t.review_auto.store(true, std::sync::atomic::Ordering::Relaxed);
+        set(d, t, |r| {
+            r.auto = true;
+            // A fresh run of rounds before it asks you again.
+            r.round = r.round.min(1);
+        });
+        d.saved_changed(t);
+    }
+    if send {
+        hand_back(d, t).await
+    } else {
+        set(d, t, |r| r.state = ReviewState::Dismissed);
+        Ok(())
+    }
+}
+
+fn set(d: &Daemon, t: &Arc<Task>, f: impl FnOnce(&mut ReviewInfo)) {
+    {
+        let auto = t.review_auto.load(std::sync::atomic::Ordering::Relaxed);
+        let mut r = t.review.lock().unwrap();
+        let info = r.info.get_or_insert(ReviewInfo {
+            state: ReviewState::Reviewing,
+            round: 0,
+            auto,
+            path: None,
+            note: None,
+        });
+        info.auto = auto;
+        f(info);
+    }
+    d.emit_task(t);
+}
+
+/// What the agent was asked to do: the task it started with, its brief,
+/// and what you typed to it since, from its transcript. Without a
+/// transcript, the end of its screen.
+fn objective(t: &Task) -> String {
+    let mut out = vec![];
+    if let Some(p) = t.prompt.as_deref().filter(|p| !p.trim().is_empty()) {
+        out.push(format!("The task it was started with:\n{}", p.trim()));
+    }
+    if let Some(b) = &t.brief {
+        if let Ok(text) = std::fs::read_to_string(b) {
+            out.push(format!("Its brief ({b}):\n{}", squeeze(&text, 20_000)));
+        }
+    }
+    let transcript = t.review.lock().unwrap().transcript.clone();
+    let asked: Vec<String> = transcript
+        .and_then(|p| super::memory::learn::turns(&p).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|e| e.strip_prefix("User: ").map(str::to_string))
+        // Its own tool errors come back as the user's turn.
+        .filter(|e| !e.starts_with("[failed"))
+        .collect();
+    if !asked.is_empty() {
+        out.push(format!(
+            "What the user typed to it, oldest first:\n{}",
+            keep_ends(&asked, MAX_ASKED)
+        ));
+    } else {
+        out.push(format!(
+            "There's no transcript of what the user typed to it. The end of its screen, which \
+             may show the conversation:\n{}",
+            t.tail_text(80).join("\n")
+        ));
+    }
+    out.join("\n\n")
+}
+
+/// The agent's last message: what it says it did.
+fn last_said(t: &Task) -> Option<String> {
+    let path = t.review.lock().unwrap().transcript.clone()?;
+    super::memory::learn::turns(&path)
+        .ok()?
+        .into_iter()
+        .rev()
+        .filter_map(|e| e.strip_prefix("Agent: ").map(str::to_string))
+        .find(|e| !e.starts_with("[ran "))
+        .map(|e| squeeze(&e, 4000))
+}
+
+/// The first request and as many of the latest as fit: the first says what
+/// the job is, the latest what it's become.
+fn keep_ends(asked: &[String], max: usize) -> String {
+    let fmt = |i: usize, s: &str| format!("{}. {}", i + 1, squeeze(s, 4000));
+    let first = fmt(0, &asked[0]);
+    let mut tail = vec![];
+    let mut used = first.len();
+    for (i, s) in asked.iter().enumerate().skip(1).rev() {
+        let e = fmt(i, s);
+        if used + e.len() > max {
+            tail.push("(earlier messages left out)".to_string());
+            break;
+        }
+        used += e.len();
+        tail.push(e);
+    }
+    tail.reverse();
+    std::iter::once(first).chain(tail).collect::<Vec<_>>().join("\n")
+}
+
+fn squeeze(s: &str, max: usize) -> String {
+    match s.char_indices().nth(max) {
+        Some((i, _)) => format!("{}…", &s[..i]),
+        None => s.to_string(),
+    }
+}
+
+fn prompt(asked: &str, said: Option<&str>, diff: &str, stat: &str) -> String {
+    let (diff, cut) = match diff.char_indices().nth(MAX_DIFF) {
+        Some((i, _)) => (&diff[..i], true),
+        None => (diff, false),
+    };
+    let said = said
+        .map(|s| format!("## What the agent says it did\n\n{s}\n\n"))
+        .unwrap_or_default();
+    let cut = if cut {
+        format!(
+            "The diff is cut short. Every changed file:\n\n```\n{stat}```\n\nRead the ones \
+             the diff doesn't reach.\n\n"
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "You are reviewing work a coding agent did in this git worktree. Don't change anything; \
+         read files when you need more than the diff.\n\n\
+         Judge two things:\n\
+         1. Does the change do what the user asked for? Compare it with the requests below. \
+         Look for parts of the request that are missing or only half done, things done \
+         differently from what was asked, and changes nobody asked for.\n\
+         2. Is the code right? Bugs, edge cases, security problems, missing or broken tests.\n\n\
+         ## What the user asked for\n\n{asked}\n\n\
+         {said}\
+         ## The change (git diff against where the agent started)\n\n```diff\n{diff}\n```\n\n\
+         {cut}\
+         Reply with Markdown and nothing else. The first line must be exactly `VERDICT: PASS` \
+         when the change does what was asked and nothing needs fixing, or `VERDICT: FIX` when \
+         something should change. Then a `# ` title, a short summary of what changed and \
+         whether it meets the request, then findings ordered by severity: the file and line, \
+         what's wrong, and a fix. Only report what should change before this is merged, not \
+         style preferences."
+    )
+}
+
+/// Run the reviewer headless in the agent's worktree and return its reply.
+/// Read-only either way: Claude gets only its reading tools, Codex a
+/// read-only sandbox.
+async fn ask(d: &Daemon, cwd: &Path, prompt: &str) -> Result<String> {
+    static ONE_AT_A_TIME: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let _turn = ONE_AT_A_TIME.acquire().await?;
+    let name = pitwall_core::config::app_str("reviewer_agent").unwrap_or_else(|| "claude".into());
+    let agent = d
+        .cfg
+        .agents
+        .get(&name)
+        .cloned()
+        .or_else(|| pitwall_core::config::installed_agent(&name))
+        .ok_or_else(|| anyhow!("the reviewer runs {name}, which isn't in [agents]"))?;
+    let program = super::task::resolve_command(&agent.command);
+    let kind = Path::new(&program)
+        .file_name()
+        .map(|f| f.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let last = std::env::temp_dir().join(format!(
+        "pitwall-review-{}-{}.md",
+        std::process::id(),
+        pitwall_core::now_unix()
+    ));
+    let mut cmd = tokio::process::Command::new(&program);
+    match kind.as_str() {
+        "codex" => {
+            cmd.args(["exec", "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check"])
+                .arg("--output-last-message")
+                .arg(&last)
+                .arg("-");
+        }
+        "claude" => {
+            cmd.args(["-p", "--output-format", "json", "--tools", "Read,Grep,Glob"])
+                .arg("--strict-mcp-config");
+        }
+        _ => bail!(
+            "the reviewer runs {name}, and pitwall can only run claude or codex headless to \
+             review; pick one of those as the Reviewer in Settings"
+        ),
+    }
+    cmd.envs(&agent.env)
+        .env("PITWALL_MEMORY_OFF", "1")
+        .env_remove("PITWALL_TASK_ID")
+        .current_dir(cwd)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = cmd.spawn().with_context(|| format!("start {program}"))?;
+    let mut stdin = child.stdin.take().expect("piped");
+    let text = prompt.to_string();
+    tokio::spawn(async move {
+        let _ = stdin.write_all(text.as_bytes()).await;
+        let _ = stdin.shutdown().await;
+    });
+    let out = tokio::time::timeout(Duration::from_secs(20 * 60), child.wait_with_output())
+        .await
+        .map_err(|_| anyhow!("{name} took more than 20 minutes to review"))??;
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let why = err
+            .lines()
+            .chain(stdout.lines())
+            .rfind(|l| !l.trim().is_empty())
+            .unwrap_or("no output")
+            .to_string();
+        let _ = std::fs::remove_file(&last);
+        bail!("{name} failed: {why}");
+    }
+    if kind == "codex" {
+        let reply = std::fs::read_to_string(&last).unwrap_or(stdout);
+        let _ = std::fs::remove_file(&last);
+        return Ok(reply);
+    }
+    let v: serde_json::Value = serde_json::from_str(stdout.trim())
+        .with_context(|| format!("unexpected output from {name}"))?;
+    let result = v["result"].as_str().unwrap_or_default().to_string();
+    if v["is_error"] == true {
+        bail!("{name}: {result}");
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_request_and_the_latest_are_kept() {
+        let asked: Vec<String> = (1..=50).map(|i| format!("request {i} {}", "x".repeat(50))).collect();
+        let s = keep_ends(&asked, 600);
+        assert!(s.starts_with("1. request 1 "));
+        assert!(s.contains("(earlier messages left out)"));
+        assert!(s.trim_end().ends_with(&format!("request 50 {}", "x".repeat(50))));
+        assert!(!s.contains("request 2 "));
+    }
+
+    #[test]
+    fn the_prompt_puts_the_request_first_and_asks_for_a_verdict() {
+        let p = prompt("1. add a logout button", Some("Added it."), "+button", "");
+        let asked = p.find("add a logout button").unwrap();
+        assert!(asked < p.find("+button").unwrap());
+        assert!(p.contains("VERDICT: PASS") && p.contains("VERDICT: FIX"));
+        assert!(!p.contains("cut short"));
+        let big = "+x\n".repeat(MAX_DIFF);
+        assert!(prompt("a", None, &big, " a | 1 +\n").contains("cut short"));
+    }
+}

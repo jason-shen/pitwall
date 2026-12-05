@@ -1,5 +1,5 @@
 //! Debug builds only: `PITWALL_SHOT=/tmp/shot` steps through the screens listed in
-//! `PITWALL_SHOT_STEPS` (empty, terminal, changes, files, memory, messages, open:<id>, file:<path>, bar[:query], settings, newagent, approval, toast, join:<pane>:<tab>, separate:<pane>, connect:<hosts>, fleet:<hosts>:<command>, addremote:<addr>[:<name>], saveremote, group:<name>, move:<remote>:<group>, remove:<remote>, projects, remotes, keystab, tillertab, tillerform, tillerlocal:<helper>, tilleropen:<session>, termfile:<path>, closefile, welcome, tour:<n>, lang:<code>, keypw:<pw>, addkey:<name>:<service>:<secret>, reveal:<pw>, startreview, auto, drop:<path>, split, select, size:WxH), saves a BMP of the
+//! `PITWALL_SHOT_STEPS` (empty, terminal, changes, files, memory, messages, open:<id>, reviewask:<id>, file:<path>, bar[:query], settings, newagent, approval, toast, join:<pane>:<tab>, separate:<pane>, connect:<hosts>, fleet:<hosts>:<command>, addremote:<addr>[:<name>], saveremote, group:<name>, move:<remote>:<group>, remove:<remote>, projects, remotes, keystab, tillertab, tillerform, tillerlocal:<helper>, tilleropen:<session>, termfile:<path>, closefile, welcome, tour:<n>, lang:<code>, keypw:<pw>, addkey:<name>:<service>:<secret>, reveal:<pw>, startreview, auto, drop:<path>, split, select, size:WxH), saves a BMP of the
 //! window after each, then quits. Lets UI changes be checked without screen
 //! recording permission.
 
@@ -131,6 +131,25 @@ impl DevShot {
                 Some(("cmd", k)) => self.key = egui::Key::from_name(k).map(|k| (k, false)),
                 Some(("file", f)) => app.open_file(f, Some(1)),
                 Some(("open", id)) => app.open_item(id),
+                // A review of `id`'s work waiting on you, without running one.
+                Some(("reviewask", id)) => {
+                    if app.review_asks.is_empty() {
+                        if let Some(t) = app.tasks.get_mut(id) {
+                            t.review = Some(pitwall_core::proto::ReviewInfo {
+                                state: pitwall_core::proto::ReviewState::Findings,
+                                round: 1,
+                                auto: false,
+                                path: Some("/tmp/review-1.md".into()),
+                                note: None,
+                            });
+                            app.review_asks.push(crate::app::ReviewAsk {
+                                id: id.to_string(),
+                                path: "/tmp/review-1.md".into(),
+                                text: SAMPLE_REVIEW.into(),
+                            });
+                        }
+                    }
+                }
                 // As if the path was clicked in the focused terminal.
                 Some(("termfile", f)) => {
                     if let Some(id) = app.target().map(|t| t.item.clone()) {
@@ -458,3 +477,13 @@ impl egui::DroppedFile for Dropped {
         std::fs::read(&self.0).map_err(|e| e.to_string())
     }
 }
+
+const SAMPLE_REVIEW: &str = "# `add()` subtracts, and the requested test is missing
+
+The change creates `add.py` with an `add(a, b)` function. It doesn't do what was asked: the function returns the difference instead of the sum, and there is no test.
+
+## Findings
+
+1. **`add.py:2`: wrong operator.** `return a - b` gives the difference, so `add(2, 3)` returns `-1`. Change it to `return a + b`.
+2. **Missing test.** The user asked for a test and none was added. Add `test_add.py` asserting `add(2, 3) == 5`.
+";

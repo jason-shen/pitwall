@@ -12,7 +12,7 @@ use pitwall_core::git::{self, Branch, Change, Commit, DiffMode, ParsedDiff};
 use pitwall_core::proto::{
     AgentMessage, Approval, ApprovalSource, Memory, MemoryDraft, MemoryEdit, MemoryKind, NewTask, Push,
     Request,
-    Response, SnapshotInfo, TaskInfo, TaskStatus,
+    Response, ReviewInfo, ReviewState, SnapshotInfo, TaskInfo, TaskStatus,
 };
 use pitwall_core::tree::Tree;
 
@@ -113,6 +113,8 @@ pub struct NewForm {
     pub branch_edited: bool,
     /// The last branch name checked, in which folder, and what was wrong.
     pub branch_check: std::cell::RefCell<Option<(String, String, Option<git::BranchProblem>)>>,
+    /// Hand review findings straight back to it.
+    pub review_auto: bool,
 }
 
 /// An agent is starting in a terminal, and its worktree needs a branch.
@@ -122,6 +124,15 @@ pub struct AskBranch {
     pub name: String,
     pub problem: Option<git::BranchProblem>,
     pub focus_set: bool,
+    pub review_auto: bool,
+}
+
+/// A review of an agent's work that found something, waiting on you to say
+/// whether the agent fixes it.
+pub struct ReviewAsk {
+    pub id: String,
+    pub path: PathBuf,
+    pub text: String,
 }
 
 /// A review comment on one line of an agent's diff, waiting to be sent.
@@ -673,6 +684,8 @@ pub struct App {
     /// Messages between agents, all projects, oldest first. None until the
     /// daemon has sent the ones from before the window opened.
     pub messages: Option<Vec<AgentMessage>>,
+    /// Reviews waiting on you, the first shown.
+    pub review_asks: Vec<ReviewAsk>,
     pub msg_ui: MsgUi,
     pub ask_branch: Option<AskBranch>,
     /// When you last typed; a dialog doesn't open under your fingers.
@@ -882,6 +895,7 @@ impl App {
             memories: HashMap::new(),
             mem_ui: MemUi::default(),
             messages: None,
+            review_asks: vec![],
             msg_ui: MsgUi::default(),
             ask_branch: None,
             last_typed: Instant::now(),
@@ -1876,6 +1890,97 @@ impl App {
         }
     }
 
+    /// Say what a review of an agent's work came to, and put up the ones
+    /// that found something.
+    fn review_changed(&mut self, before: Option<&ReviewInfo>, t: &TaskInfo) {
+        let Some(r) = &t.review else {
+            return;
+        };
+        if before == Some(r) {
+            return;
+        }
+        let was = before.map(|b| b.state);
+        let name = self.label(t);
+        if r.state != ReviewState::Findings {
+            self.review_asks.retain(|a| a.id != t.id);
+        }
+        match r.state {
+            ReviewState::Findings => {
+                let Some(path) = r.path.as_ref().map(PathBuf::from) else {
+                    return;
+                };
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                let ask = ReviewAsk {
+                    id: t.id.clone(),
+                    path,
+                    text,
+                };
+                match self.review_asks.iter_mut().find(|a| a.id == t.id) {
+                    Some(a) => *a = ask,
+                    None => self.review_asks.push(ask),
+                }
+                self.notify_away(&name, tr("has review findings for you to look at"));
+            }
+            ReviewState::Passed if was != Some(ReviewState::Passed) => {
+                self.notify(trf!("{name}'s work passed review", name = name), false);
+            }
+            ReviewState::HandedBack if r.auto && was != Some(ReviewState::HandedBack) => {
+                self.notify(
+                    trf!("review {n} went back to {name} to fix", n = r.round, name = name),
+                    false,
+                );
+            }
+            ReviewState::Failed if was != Some(ReviewState::Failed) => {
+                let why = r.note.clone().unwrap_or_default();
+                self.notify(
+                    trf!("couldn't review {name}'s work: {why}", name = name, why = why),
+                    true,
+                );
+            }
+            _ => {}
+        }
+    }
+
+    /// Hand the waiting review back to its agent, or let it go.
+    pub fn answer_review(&mut self, id: &str, send: bool, auto: bool) {
+        self.review_asks.retain(|a| a.id != id);
+        let req = Request::ReviewAnswer {
+            id: id.to_string(),
+            send,
+            auto,
+        };
+        let id = id.to_string();
+        self.call(req, move |r| {
+            r.err().map(|e| Reply::Notice(format!("{id}: {e}"), true))
+        });
+    }
+
+    /// A card's review chip: findings come up to answer again, anything
+    /// else opens the review.
+    pub fn show_review(&mut self, id: &str) {
+        let Some(t) = self.tasks.get(id).cloned() else {
+            return;
+        };
+        let Some(r) = t.review.clone() else {
+            return;
+        };
+        if r.state == ReviewState::Findings {
+            return self.review_changed(None, &t);
+        }
+        if let Some(p) = r.path {
+            let root = self.project_of(&t);
+            self.open_path(project_item(&root), PathBuf::from(p), None);
+        }
+    }
+
+    pub fn open_review_file(&mut self, id: &str, path: PathBuf) {
+        let Some(t) = self.tasks.get(id).cloned() else {
+            return;
+        };
+        let root = self.project_of(&t);
+        self.open_path(project_item(&root), path, None);
+    }
+
     /// Once per agent: a later turn doesn't put the same work up again.
     pub fn queue_review(&mut self, id: &str) {
         if self.reviewed.insert(id.to_string()) {
@@ -2093,6 +2198,16 @@ impl App {
                     self.daemon_outdated = daemon_outdated();
                     self.fetch_messages();
                     self.tasks = tasks.into_iter().map(|t| (t.id.clone(), t)).collect();
+                    self.review_asks.clear();
+                    let waiting: Vec<TaskInfo> = self
+                        .tasks
+                        .values()
+                        .filter(|t| t.review.as_ref().is_some_and(|r| r.state == ReviewState::Findings))
+                        .cloned()
+                        .collect();
+                    for t in waiting {
+                        self.review_changed(None, &t);
+                    }
                     self.approvals = approvals.into_iter().map(|a| (a.id, a)).collect();
                     // Re-attach every terminal we show.
                     self.terms.clear();
@@ -2423,6 +2538,8 @@ impl App {
                 }
             }
             Push::TaskUpdated(t) => {
+                let before = self.tasks.get(&t.id).and_then(|o| o.review.clone());
+                self.review_changed(before.as_ref(), &t);
                 if crate::editors::is_editor_task(&t.id)
                     && matches!(t.status, TaskStatus::Exited { .. })
                 {
@@ -2587,6 +2704,7 @@ impl App {
                     repo,
                     name,
                     focus_set: false,
+                    review_auto: self.settings.review_auto,
                 });
             }
             Push::WorktreeNamed { id } => {
@@ -2742,7 +2860,12 @@ impl App {
             return;
         };
         let id = a.id.clone();
-        self.call(Request::WorktreeName { id: a.id, name }, move |r| {
+        let req = Request::WorktreeName {
+            id: a.id,
+            name,
+            review_auto: a.review_auto,
+        };
+        self.call(req, move |r| {
             r.err().map(|e| Reply::Notice(format!("{id}: {e}"), true))
         });
         self.focus_pane = true;
@@ -3078,6 +3201,7 @@ impl App {
             branch: String::new(),
             branch_edited: false,
             branch_check: Default::default(),
+            review_auto: self.settings.review_auto,
         });
     }
 
@@ -3157,6 +3281,7 @@ impl App {
             branch: String::new(),
             branch_edited: false,
             branch_check: Default::default(),
+            review_auto: self.settings.review_auto,
         });
     }
 
@@ -3178,6 +3303,7 @@ impl App {
             branch: String::new(),
             branch_edited: false,
             branch_check: Default::default(),
+            review_auto: self.settings.review_auto,
         });
     }
 
@@ -3608,6 +3734,7 @@ impl App {
                     f.brief,
                     args,
                     branch,
+                    f.review_auto,
                 );
             }
             NewKind::Project => {
@@ -3674,7 +3801,8 @@ impl App {
         worktree: bool,
         dir: PathBuf,
     ) {
-        self.create_task_with(agent, name, prompt, worktree, dir, None, vec![], None)
+        let auto = self.settings.review_auto;
+        self.create_task_with(agent, name, prompt, worktree, dir, None, vec![], None, auto)
     }
 
     pub fn create_task_with(
@@ -3687,6 +3815,7 @@ impl App {
         brief: Option<PathBuf>,
         args: Vec<String>,
         branch: Option<String>,
+        review_auto: bool,
     ) {
         let repo = git::root(&dir).map(|p| p.display().to_string());
         let (rows, cols) = self.pane_grid();
@@ -3710,6 +3839,7 @@ impl App {
             brief: brief.map(|b| b.display().to_string()),
             host: None,
             branch,
+            review_auto,
         };
         self.call(Request::NewTask(req), move |r| match r {
             Ok(Response::Task(t)) => Some(Reply::Created(t, shell)),

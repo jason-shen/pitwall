@@ -93,6 +93,10 @@ pub async fn handle(d: &Arc<Daemon>, req: HookRequest) -> HookReply {
         .and_then(Value::as_str)
         .unwrap_or("");
     let task = req.task_id.as_deref().and_then(|id| d.task(id).ok());
+    // Where the session's transcript is, for telling a review what was asked.
+    if let (Some(t), Some(p)) = (&task, payload.get("transcript_path").and_then(Value::as_str)) {
+        t.review.lock().unwrap().transcript = Some(p.into());
+    }
     if req.memory_only {
         return remember(d, req.task_id.as_deref(), event, &payload).await;
     }
@@ -105,6 +109,7 @@ pub async fn handle(d: &Arc<Daemon>, req: HookRequest) -> HookReply {
                 if d.cfg.snapshots.auto {
                     d.snapshot(t, "turn ended".into()).await;
                 }
+                super::review::after_turn(d, t);
             }
             remember(d, req.task_id.as_deref(), event, &payload).await
         }

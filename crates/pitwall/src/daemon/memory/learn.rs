@@ -240,6 +240,26 @@ pub fn digest(path: &Path, from: u64) -> Result<(String, u64)> {
     Ok((squeeze(&text, MAX_DIGEST), start + end as u64 + 1))
 }
 
+/// The whole conversation in a transcript, one entry per message, each
+/// starting `User: ` or `Agent: `. Only the last MAX_READ bytes are read.
+pub fn turns(path: &Path) -> Result<Vec<String>> {
+    let mut f = std::fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let size = f.metadata()?.len();
+    let start = size.saturating_sub(MAX_READ);
+    f.seek(SeekFrom::Start(start))?;
+    let mut buf = vec![];
+    f.read_to_end(&mut buf)?;
+    let text = String::from_utf8_lossy(&buf);
+    let mut lines = text.lines();
+    if start > 0 {
+        lines.next();
+    }
+    Ok(lines
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|v| entry(&v))
+        .collect())
+}
+
 /// One transcript line as text: Claude Code's (`type` user/assistant with a
 /// `message`) or Codex's (`response_item` with a `payload`).
 fn entry(v: &Value) -> Option<String> {

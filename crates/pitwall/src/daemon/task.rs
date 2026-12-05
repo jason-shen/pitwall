@@ -166,6 +166,10 @@ pub struct Task {
     /// The agent that was running here when the last daemon stopped, until
     /// it's resumed or dismissed.
     pub offer: Mutex<Option<Ran>>,
+    /// The review of its work after each turn.
+    pub review: Mutex<super::review::Track>,
+    /// Review findings go straight back to it, without asking you.
+    pub review_auto: AtomicBool,
 }
 
 pub fn slug(s: &str) -> String {
@@ -668,6 +672,8 @@ pub struct Saved {
     #[serde(default)]
     pub auto: bool,
     #[serde(default)]
+    pub review_auto: bool,
+    #[serde(default)]
     pub host: Option<String>,
     #[serde(default)]
     pub lent: Option<Place>,
@@ -776,6 +782,7 @@ impl Saved {
                 .or(self.place.branch.as_ref().map(|_| &self.place.cwd))
                 .map(|p| p.display().to_string()),
             resume: None,
+            review: None,
             servers: vec![],
         }
     }
@@ -875,6 +882,7 @@ impl Task {
             st.turn_open = false;
         }
         t.auto.store(saved.auto, Ordering::Relaxed);
+        t.review_auto.store(saved.review_auto, Ordering::Relaxed);
         // A worktree removed by hand while the daemon was down isn't lent any more.
         *t.lent.lock().unwrap() = saved.lent.filter(|l| l.cwd.is_dir());
         // Its terminal is a new shell now; the agent that was in it went
@@ -900,6 +908,7 @@ impl Task {
             args: self.args.clone(),
             had_turn: self.state.lock().unwrap().had_turn,
             auto: self.auto.load(Ordering::Relaxed),
+            review_auto: self.review_auto.load(Ordering::Relaxed),
             host: self.host.clone(),
             lent: self.lent.lock().unwrap().clone(),
             created_unix: self.created_unix,
@@ -922,6 +931,25 @@ impl Task {
 
     /// The worktree for an agent starting in this terminal from `dir`: the
     /// one it has, or a new branch off whatever the repo has checked out.
+    /// Where its work is reviewed: its worktree, the project that worktree
+    /// belongs to, and the commit it started from. None without a worktree
+    /// of its own: there's no telling its work from what was there.
+    pub fn review_place(&self) -> Option<(PathBuf, PathBuf, String)> {
+        let p = match self.lent.lock().unwrap().clone() {
+            Some(l) => l,
+            None if self.branch.is_some() => Place {
+                cwd: self.cwd.clone(),
+                repo: self.repo.clone(),
+                branch: self.branch.clone(),
+                base: self.base.clone(),
+                base_branch: None,
+            },
+            None => return None,
+        };
+        let base = p.base?;
+        Some((p.cwd.clone(), p.repo.unwrap_or(p.cwd), base))
+    }
+
     pub fn lend_worktree(&self, dir: &Path, branch: Option<&str>) -> Result<PathBuf> {
         let mut lent = self.lent.lock().unwrap();
         if let Some(had) = lent_for(lent.as_ref(), &self.id, dir) {
@@ -1211,6 +1239,8 @@ impl Task {
             lent: Mutex::new(None),
             ran: Mutex::new((None, None)),
             offer: Mutex::new(None),
+            review: Mutex::default(),
+            review_auto: AtomicBool::new(req.review_auto),
         });
 
         // Weak, so the task can go; its sender going ends this thread.
@@ -1450,6 +1480,7 @@ impl Task {
                 agent: r.program.clone(),
                 line: r.line(),
             }),
+            review: self.review.lock().unwrap().info.clone(),
             servers: if exited {
                 vec![]
             } else {

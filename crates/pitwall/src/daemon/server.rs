@@ -181,7 +181,10 @@ async fn handle(d: &Arc<Daemon>, conn: &Arc<Conn>, req: Request) -> Result<Respo
                 match d.ask_branch(&id, &root).await? {
                     Some(None) => bail!("skipped"),
                     Some(n) => name = n,
-                    None => {}
+                    None => t.review_auto.store(
+                        super::review::auto_default(),
+                        std::sync::atomic::Ordering::Relaxed,
+                    ),
                 }
             }
             let t2 = t.clone();
@@ -194,7 +197,15 @@ async fn handle(d: &Arc<Daemon>, conn: &Arc<Conn>, req: Request) -> Result<Respo
             d.add_namer(conn.id, conn.tx.clone());
             Response::Ok
         }
-        Request::WorktreeName { id, name } => {
+        Request::WorktreeName {
+            id,
+            name,
+            review_auto,
+        } => {
+            if let Ok(t) = d.task(&id) {
+                t.review_auto
+                    .store(review_auto, std::sync::atomic::Ordering::Relaxed);
+            }
             d.name_branch(&id, name)?;
             Response::Ok
         }
@@ -299,49 +310,13 @@ async fn handle(d: &Arc<Daemon>, conn: &Arc<Conn>, req: Request) -> Result<Respo
             if from.as_deref() == Some(t.id.as_str()) {
                 anyhow::bail!("{} is you", t.id);
             }
-            // The Return would pick an option on a prompt it's waiting on.
-            if matches!(
-                t.info().status,
-                pitwall_core::proto::TaskStatus::Waiting { .. }
-            ) {
-                anyhow::bail!("{} is waiting on a prompt; answer that first", t.id);
-            }
             let line = pitwall_core::agents::message_line(from.as_deref(), &text);
-            let _turn = t.typing.lock().await;
-            t.state.lock().unwrap().open_turn();
-            t.write(line.as_bytes())?;
-            // A Return in the same write reads as part of a paste to TUIs
-            // like Claude Code, which then don't submit it.
-            tokio::time::sleep(Duration::from_millis(150)).await;
-            // A permission prompt that came up in the meantime would take the
-            // Return as "yes". Leave the text typed and say so instead.
-            let info = t.info();
-            if matches!(info.status, pitwall_core::proto::TaskStatus::Waiting { .. })
-                || info.pending_approvals > 0
-            {
-                anyhow::bail!(
-                    "{} started waiting on a prompt; the message is typed but not sent",
-                    t.id
-                );
-            }
-            t.write(b"\r")?;
-            let to_dir = Some(home_of(&info));
-            let from_dir = from
-                .as_deref()
-                .and_then(|f| d.task(f).ok())
-                .map(|f| home_of(&f.info()));
-            d.audit.log(serde_json::json!({
-                "source": "agent", "event": "message", "from": from, "to": t.id, "text": text,
-                "from_dir": from_dir, "to_dir": to_dir,
-            }));
-            d.emit(Push::Message {
-                from,
-                to: t.id.clone(),
-                text,
-                at_unix: chrono::Utc::now().timestamp(),
-                from_dir,
-                to_dir,
-            });
+            d.deliver(&t, from, &line, text).await?;
+            Response::Ok
+        }
+        Request::ReviewAnswer { id, send, auto } => {
+            let t = d.task(&id)?;
+            super::review::answer(d, &t, send, auto).await?;
             Response::Ok
         }
         Request::Messages { limit } => {
@@ -644,14 +619,6 @@ fn nix_kill_self() -> std::io::Result<()> {
     } else {
         Err(std::io::Error::last_os_error())
     }
-}
-
-/// The folder a task's work belongs to: its repo, or where it is now.
-fn home_of(t: &pitwall_core::proto::TaskInfo) -> String {
-    t.repo
-        .clone()
-        .or_else(|| t.live_cwd.clone())
-        .unwrap_or_else(|| t.cwd.clone())
 }
 
 #[cfg(test)]

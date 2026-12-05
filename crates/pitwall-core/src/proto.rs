@@ -120,6 +120,9 @@ pub struct TaskInfo {
     /// and stopped with it.
     #[serde(default)]
     pub resume: Option<ResumeOffer>,
+    /// Where the review of its work is at, for an agent on its own worktree.
+    #[serde(default)]
+    pub review: Option<ReviewInfo>,
     /// Ports of local web servers it printed the address of that are
     /// listening now, most recent last.
     #[serde(default)]
@@ -216,6 +219,10 @@ pub struct NewTask {
     /// The worktree's branch. None picks one from the name.
     #[serde(default)]
     pub branch: Option<String>,
+    /// Hand the reviewer's findings straight back to the agent instead of
+    /// asking you first.
+    #[serde(default)]
+    pub review_auto: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -309,6 +316,33 @@ impl MemoryStatus {
             _ => None,
         }
     }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewState {
+    Reviewing,
+    /// Does what was asked and nothing needs fixing.
+    Passed,
+    /// Found problems; waiting on you to hand them back or not.
+    Findings,
+    /// Handed back; the agent is fixing them.
+    HandedBack,
+    /// You chose not to hand them back. Reviewed again after more work.
+    Dismissed,
+    Failed,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ReviewInfo {
+    pub state: ReviewState,
+    /// Reviews of this work so far that found something, in a row.
+    pub round: u32,
+    /// Findings go back to the agent without asking you.
+    pub auto: bool,
+    /// The latest review file.
+    pub path: Option<String>,
+    /// Why it failed, or why auto stopped asking for you.
+    pub note: Option<String>,
 }
 
 /// A message one agent (or you) sent another, as the audit log keeps it.
@@ -464,6 +498,9 @@ pub enum Request {
     WorktreeName {
         id: String,
         name: Option<String>,
+        /// As `NewTask::review_auto`, for the agent starting in it.
+        #[serde(default)]
+        review_auto: bool,
     },
     /// Remove a terminal's worktree, and its branch once merged.
     ReturnWorktree {
@@ -584,6 +621,15 @@ pub enum Request {
     },
     ForgetMemory {
         id: i64,
+    },
+    /// What you decided about review findings waiting on you: hand them
+    /// back to the agent to fix, or not. `auto` hands later ones back
+    /// without asking.
+    ReviewAnswer {
+        id: String,
+        send: bool,
+        #[serde(default)]
+        auto: bool,
     },
     /// The last `limit` messages agents sent each other, oldest first.
     Messages {

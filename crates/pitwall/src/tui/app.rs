@@ -1046,6 +1046,7 @@ impl App {
             prompt,
             rows: size.0.max(10),
             cols: size.1.max(40),
+            review_auto: crate::daemon::review::auto_default(),
             branch: None,
             brief: None,
             host: None,

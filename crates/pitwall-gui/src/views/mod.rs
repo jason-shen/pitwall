@@ -56,6 +56,8 @@ pub(crate) enum Action {
     EditMemory(i64, pitwall_core::proto::MemoryEdit),
     /// Type a message from you into an agent's prompt: (to, text).
     SendMessage(String, String),
+    /// A card's review chip was clicked.
+    ShowReview(String),
     ForgetMemory(i64),
     OpenTerm(String),
     OpenFile(String, Option<usize>),
@@ -3066,6 +3068,11 @@ fn card(
             }
         }
     }
+    if t.child == Child::Terminal {
+        if let Some(r) = app.tasks.get(&t.item).and_then(|t| t.review.as_ref()) {
+            review_chip(&mut hb, &t.item, r, acts);
+        }
+    }
     if matches!(t.child, Child::Files | Child::File(_)) {
         if hb
             .add(egui::Button::new(RichText::new(tr("change")).small().color(ACCENT)).frame(false))
@@ -4553,6 +4560,7 @@ fn new_form(ctx: &egui::Context, app: &mut App) {
         .cloned()
         .collect();
     let problem = app.form_problem();
+    let app_reviews = app.settings.review_agents;
     let claude = app.new_form.as_ref().is_some_and(|f| app.is_claude(&f.agent));
     let fresh_dir = app.agent_dir().display().to_string();
     let in_repo = app
@@ -4719,6 +4727,11 @@ fn new_form(ctx: &egui::Context, app: &mut App) {
                         };
                         ui.add_enabled(in_repo, egui::Checkbox::new(&mut f.worktree, label));
                         ui.end_row();
+                        if in_repo && f.worktree && app_reviews {
+                            ui.label("");
+                            ui.checkbox(&mut f.review_auto, tr("Fix what the reviewer finds without asking me"));
+                            ui.end_row();
+                        }
                         if in_repo && f.worktree {
                             if !f.branch_edited {
                                 f.branch = crate::app::slugify(&f.name);
@@ -4826,6 +4839,144 @@ fn new_form(ctx: &egui::Context, app: &mut App) {
     }
 }
 
+/// Where the review of a terminal's agent's work is at.
+fn review_chip(ui: &mut Ui, id: &str, r: &pitwall_core::proto::ReviewInfo, acts: &mut Vec<Action>) {
+    use pitwall_core::proto::ReviewState as S;
+    let (text, color, hover) = match r.state {
+        S::Reviewing => (tr("reviewing…").to_string(), MUTED, tr("A reviewer is checking its work against what you asked for")),
+        S::Findings => (
+            trf!("⚠ review {n}", n = r.round),
+            AMBER,
+            tr("The reviewer found things to fix; click to decide"),
+        ),
+        S::HandedBack => (
+            trf!("fixing review {n}", n = r.round),
+            MUTED,
+            tr("It's fixing what the reviewer found; click to read the review"),
+        ),
+        S::Passed => (tr("✓ reviewed").to_string(), GREEN, tr("Its work passed review; click to read it")),
+        S::Failed => (tr("review failed").to_string(), AMBER, tr("The review didn't run")),
+        S::Dismissed => return,
+    };
+    let hover = match &r.note {
+        Some(n) => format!("{hover}\n{n}"),
+        None => hover.to_string(),
+    };
+    let b = egui::Button::new(RichText::new(text).small().color(color)).frame(false);
+    if ui.add(b).on_hover_text(hover).clicked() {
+        acts.push(Action::ShowReview(id.to_string()));
+    }
+}
+
+/// A review that found something in an agent's work: hand it back to the
+/// agent to fix, or not. Nothing here answers to Enter or Escape, which
+/// were most likely meant for the terminal it came up over.
+fn review_ask(ctx: &egui::Context, app: &mut App) {
+    if app.ask_branch.is_some() || app.new_form.is_some() {
+        return;
+    }
+    let Some(a) = app.review_asks.first() else {
+        return;
+    };
+    let (id, path) = (a.id.clone(), a.path.clone());
+    let Some(t) = app.tasks.get(&id).cloned() else {
+        app.review_asks.remove(0);
+        return;
+    };
+    let Some(r) = t.review.clone() else {
+        app.review_asks.remove(0);
+        return;
+    };
+    let name = app.label(&t);
+    let mut answer: Option<(bool, bool)> = None;
+    let mut later = false;
+    let mut open = false;
+    let modal = Id::unique("review-ask");
+    let m = egui::Modal::new(modal)
+        .area(egui::Modal::default_area(modal).anchor(Align2::CENTER_TOP, vec2(0.0, 90.0)))
+        .show(ctx, |ui| {
+            ui.set_width(620.0);
+            ui.label(
+                RichText::new(trf!("The reviewer found things to fix in {name}'s work", name = name))
+                    .size(16.0)
+                    .strong()
+                    .color(TEXT),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(trf!(
+                    "Review {n}, checked against what you asked {name} to do.",
+                    n = r.round,
+                    name = name
+                ))
+                .small()
+                .color(MUTED),
+            );
+            if let Some(n) = &r.note {
+                ui.label(RichText::new(n).small().color(AMBER));
+            }
+            ui.add_space(8.0);
+            let text = app.review_asks.first().map(|a| a.text.clone()).unwrap_or_default();
+            egui::Frame::new()
+                .fill(theme::c::INPUT)
+                .corner_radius(6.0)
+                .inner_margin(10.0)
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(380.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            crate::markdown::show(ui, &text);
+                        });
+                });
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                let send = egui::Button::new(
+                    RichText::new(trf!("Send to {name} to fix", name = name))
+                        .color(theme::c::ON_ACCENT)
+                        .strong(),
+                )
+                .fill(ACCENT);
+                if ui
+                    .add(send)
+                    .on_hover_text(tr("It reads the review, fixes what's right and says what it left alone. Its work is reviewed again after."))
+                    .clicked()
+                {
+                    answer = Some((true, false));
+                }
+                if !r.auto
+                    && ui
+                        .button(tr("Send, and don't ask again for this agent"))
+                        .clicked()
+                {
+                    answer = Some((true, true));
+                }
+                if ui.button(tr("Open review")).clicked() {
+                    open = true;
+                }
+                if ui
+                    .button(tr("Don't send"))
+                    .on_hover_text(tr("Its work is reviewed again after its next change"))
+                    .clicked()
+                {
+                    answer = Some((false, false));
+                }
+            });
+        });
+    // Clicking outside puts it away; the card's review chip brings it back.
+    if answer.is_none() && !open && m.backdrop_response.clicked() {
+        later = true;
+    }
+    if open {
+        app.review_asks.remove(0);
+        app.open_review_file(&id, path);
+    } else if later {
+        app.review_asks.remove(0);
+    } else if let Some((send, auto)) = answer {
+        app.answer_review(&id, send, auto);
+    }
+}
+
 /// Typing `claude` in a terminal inside a repo gives it a worktree; this
 /// asks what to call its branch while the terminal waits.
 fn ask_branch(ctx: &egui::Context, app: &mut App) {
@@ -4844,6 +4995,7 @@ fn ask_branch(ctx: &egui::Context, app: &mut App) {
         .unwrap_or_default();
     let (enter, esc) = ctx.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
     let mut answer: Option<Option<String>> = None;
+    let reviews = app.settings.review_agents;
     let id = Id::unique("ask-branch");
     let m = egui::Modal::new(id)
         .area(egui::Modal::default_area(id).anchor(Align2::CENTER_TOP, vec2(0.0, 110.0)))
@@ -4869,6 +5021,10 @@ fn ask_branch(ctx: &egui::Context, app: &mut App) {
             }
             if r.changed() {
                 a.problem = git::new_branch_problem(&a.repo, &a.name);
+            }
+            if reviews {
+                ui.add_space(4.0);
+                ui.checkbox(&mut a.review_auto, tr("Fix what the reviewer finds without asking me"));
             }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
@@ -4947,6 +5103,7 @@ fn dialogs(ctx: &egui::Context, app: &mut App, acts: &mut Vec<Action>) {
     new_form(ctx, app);
     remark_dialog(ctx, app);
     ask_branch(ctx, app);
+    review_ask(ctx, app);
     if let Some(c) = &app.confirm {
         let text = c.text().to_string();
         let accept = matches!(c, Confirm::Accept { .. });
@@ -5717,6 +5874,20 @@ fn settings_window(ctx: &egui::Context, app: &mut App) {
                             .color(MUTED),
                     );
                 });
+                ui.checkbox(&mut s.review_agents, tr("Review each agent's work when it finishes a turn"))
+                    .on_hover_text(tr(
+                        "For agents on their own worktree. The reviewer checks the change against what you asked for; Claude or Codex runs it.",
+                    ));
+                ui.add_enabled(
+                    s.review_agents,
+                    egui::Checkbox::new(
+                        &mut s.review_auto,
+                        tr("Hand findings back to the agent without asking"),
+                    ),
+                )
+                .on_hover_text(tr(
+                    "Off: you see what the reviewer found and choose whether the agent fixes it. New agents start with this; each can be changed.",
+                ));
 
                 ui.add_space(8.0);
                 settings_heading(ui, tr("Notifications"));
@@ -6129,6 +6300,7 @@ pub(crate) fn apply(app: &mut App, a: Action) {
         } => app.remember(&root, text, kind, pinned),
         Action::EditMemory(id, e) => app.edit_memory(id, e),
         Action::SendMessage(to, text) => app.send_message(to, text),
+        Action::ShowReview(id) => app.show_review(&id),
         Action::ForgetMemory(id) => app.forget_memory(id),
         Action::OpenTerm(id) => app.open_item(&id),
         Action::OpenFile(f, line) => {
