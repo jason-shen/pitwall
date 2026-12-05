@@ -113,7 +113,8 @@ pub async fn run() -> Result<()> {
         Response::Approvals(a) => a,
         _ => vec![],
     };
-    let cfg = Config::load().unwrap_or_default();
+    let mut cfg = Config::load().unwrap_or_default();
+    cfg.add_installed_agents();
 
     let (tx, mut rx) = mpsc::unbounded_channel::<Ev>();
 

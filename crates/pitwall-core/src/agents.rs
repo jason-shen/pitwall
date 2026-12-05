@@ -21,6 +21,9 @@ pub const AGENT_PROGRAMS: &[&str] = &[
     "auggie",
     // Antigravity's CLI.
     "agy",
+    // Nous Research's Hermes Agent.
+    "hermes",
+    "openclaw",
 ];
 
 /// The agent a task runs: the one pitwall started, or one typed into a
@@ -46,6 +49,8 @@ const NAMES: &[(&str, &str)] = &[
     ("copilot", "copilot"),
     ("cursor agent", "cursor-agent"),
     ("antigravity", "agy"),
+    ("hermes agent", "hermes"),
+    ("openclaw", "openclaw"),
 ];
 
 // Bottom-of-screen text only an agent's own UI shows.
@@ -113,12 +118,15 @@ pub fn message_line(from: Option<&str>, text: &str) -> String {
 }
 
 /// What an agent is told about working alongside the others. Claude Code
-/// agents started by pitwall get it in their system prompt; any agent can
-/// print it with `pitwall guide`.
+/// gets it in its system prompt and Codex in its developer instructions;
+/// the rest find it as a skill (`skill()`). Any agent can print it with
+/// `pitwall guide`.
 pub const GUIDE: &str = "\
 You are running inside pitwall, a workspace where several coding agents work side by side. \
 Your own task id is in $PITWALL_TASK_ID. You can coordinate with the other agents through the \
-`pitwall` command in your shell:
+`pitwall` command in your shell. When the user mentions another agent, or work going on in another \
+repo or folder, run `pitwall agents` to find it by its folder and topic and talk to it with \
+`pitwall tell`; it is not in your own tool's session or conversation list.
 - `pitwall agents` lists every agent and terminal: id, status (working, idle, waiting, exited), \
 folder and what it is working on.
 - `pitwall tell <id> \"<message>\"` types a message into that agent's prompt and submits it. \
@@ -140,6 +148,59 @@ pitwall merges that branch when your work is accepted. Commit there, and don't c
 other branches. When asked to work on a branch with a particular name, rename yours with \
 `git branch -m <name>` so the work stays where pitwall can see it.";
 
+/// Marks the skill file as pitwall's to rewrite. A SKILL.md without it is
+/// yours and left alone.
+pub const SKILL_MARK: &str =
+    "<!-- Written by pitwall each time it starts. Delete this line to keep your own version. -->";
+
+/// The guide as an Agent Skill in ~/.agents/skills, which Antigravity,
+/// Codex, opencode and Kimi read. Most of them have no flag for extra
+/// instructions, and a skill's description is what gets an agent to open it
+/// when you say "ask my other agent".
+pub fn skill() -> String {
+    format!(
+        "---\n\
+         name: pitwall\n\
+         description: \"Talk to the other coding agents running beside you in pitwall. Use whenever \
+         the user mentions another agent, another terminal or session, or work going on in another \
+         repo or folder ('ask my agent in X', 'tell the other agent', 'what is the agent on Y \
+         doing'), or you need to hand off, ask or report to another agent. Only applies when \
+         $PITWALL_TASK_ID is set.\"\n\
+         ---\n\n\
+         {SKILL_MARK}\n\n\
+         If $PITWALL_TASK_ID isn't set in your environment you aren't running in pitwall, and \
+         none of this applies.\n\n\
+         {GUIDE}\n"
+    )
+}
+
+/// `-c developer_instructions=…` for Codex, with the guide added. The
+/// override replaces the key outright, so instructions you set in
+/// ~/.codex/config.toml are kept in front of it.
+pub fn codex_instructions() -> String {
+    let home = std::env::var_os("CODEX_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|h| h.join(".codex")));
+    let yours = home
+        .and_then(|h| std::fs::read_to_string(h.join("config.toml")).ok())
+        .and_then(|s| s.parse::<toml::Table>().ok())
+        .and_then(|t| t.get("developer_instructions")?.as_str().map(str::to_string))
+        .filter(|s| !s.trim().is_empty());
+    codex_override(yours.as_deref())
+}
+
+fn codex_override(yours: Option<&str>) -> String {
+    let text = match yours {
+        Some(y) => format!("{y}\n\n{GUIDE}"),
+        None => GUIDE.to_string(),
+    };
+    // A JSON string is a valid TOML basic string.
+    format!(
+        "developer_instructions={}",
+        serde_json::to_string(&text).unwrap_or_default()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,6 +213,27 @@ mod tests {
             "[message from agent fix-auth; reply with: pitwall tell fix-auth \"...\"] tests pass now merge it"
         );
         assert_eq!(message_line(None, "hi\nthere"), "hi there");
+    }
+
+    #[test]
+    fn codex_gets_the_guide_after_your_own_instructions() {
+        let t: toml::Table = codex_override(Some("Be brief.")).parse().unwrap();
+        let s = t["developer_instructions"].as_str().unwrap();
+        assert!(s.starts_with("Be brief.\n\n"));
+        assert!(s.ends_with(GUIDE));
+        let t: toml::Table = codex_override(None).parse().unwrap();
+        assert_eq!(t["developer_instructions"].as_str(), Some(GUIDE));
+    }
+
+    #[test]
+    fn the_skill_has_frontmatter_an_agent_can_read() {
+        let s = skill();
+        let front = s.strip_prefix("---\n").unwrap().split("\n---\n").next().unwrap();
+        assert!(front.lines().any(|l| l == "name: pitwall"));
+        let desc = front.lines().find(|l| l.starts_with("description: \"")).unwrap();
+        // One quoted line, no stray double quote inside.
+        assert!(desc.ends_with('"') && desc.matches('"').count() == 2);
+        assert!(s.contains(SKILL_MARK) && s.contains(GUIDE));
     }
 
     #[test]

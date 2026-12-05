@@ -1,5 +1,5 @@
 //! Debug builds only: `PITWALL_SHOT=/tmp/shot` steps through the screens listed in
-//! `PITWALL_SHOT_STEPS` (empty, terminal, changes, files, memory, file:<path>, bar[:query], settings, newagent, approval, toast, join:<pane>:<tab>, separate:<pane>, connect:<hosts>, fleet:<hosts>:<command>, addremote:<addr>[:<name>], saveremote, group:<name>, move:<remote>:<group>, remove:<remote>, projects, remotes, keystab, tillertab, tillerform, tillerlocal:<helper>, tilleropen:<session>, termfile:<path>, closefile, welcome, tour:<n>, lang:<code>, keypw:<pw>, addkey:<name>:<service>:<secret>, reveal:<pw>, startreview, auto, drop:<path>, split, select, size:WxH), saves a BMP of the
+//! `PITWALL_SHOT_STEPS` (empty, terminal, changes, files, memory, messages, open:<id>, file:<path>, bar[:query], settings, newagent, approval, toast, join:<pane>:<tab>, separate:<pane>, connect:<hosts>, fleet:<hosts>:<command>, addremote:<addr>[:<name>], saveremote, group:<name>, move:<remote>:<group>, remove:<remote>, projects, remotes, keystab, tillertab, tillerform, tillerlocal:<helper>, tilleropen:<session>, termfile:<path>, closefile, welcome, tour:<n>, lang:<code>, keypw:<pw>, addkey:<name>:<service>:<secret>, reveal:<pw>, startreview, auto, drop:<path>, split, select, size:WxH), saves a BMP of the
 //! window after each, then quits. Lets UI changes be checked without screen
 //! recording permission.
 
@@ -130,6 +130,7 @@ impl DevShot {
                 Some(("chord", k)) => self.key = egui::Key::from_name(k).map(|k| (k, true)),
                 Some(("cmd", k)) => self.key = egui::Key::from_name(k).map(|k| (k, false)),
                 Some(("file", f)) => app.open_file(f, Some(1)),
+                Some(("open", id)) => app.open_item(id),
                 // As if the path was clicked in the focused terminal.
                 Some(("termfile", f)) => {
                     if let Some(id) = app.target().map(|t| t.item.clone()) {
@@ -292,6 +293,12 @@ impl DevShot {
                     "changes" => app.toggle_child(Child::Changes),
                     "files" => app.toggle_child(Child::Files),
                     "memory" => app.toggle_child(Child::Memory),
+                    // Applied every frame of the step, so not a toggle.
+                    "messages" => {
+                        if app.target().is_some_and(|t| t.child != Child::Messages) {
+                            app.toggle_child(Child::Messages)
+                        }
+                    }
                     "saveremote" => app.save_remote_form(false),
                     "projects" => app.settings.sidebar_tab = crate::settings::SidebarTab::Projects,
                     "remotes" => app.settings.sidebar_tab = crate::settings::SidebarTab::Remotes,

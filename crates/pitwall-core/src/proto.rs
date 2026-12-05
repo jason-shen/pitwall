@@ -120,6 +120,10 @@ pub struct TaskInfo {
     /// and stopped with it.
     #[serde(default)]
     pub resume: Option<ResumeOffer>,
+    /// Ports of local web servers it printed the address of that are
+    /// listening now, most recent last.
+    #[serde(default)]
+    pub servers: Vec<u16>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -305,6 +309,20 @@ impl MemoryStatus {
             _ => None,
         }
     }
+}
+
+/// A message one agent (or you) sent another, as the audit log keeps it.
+/// The folders say which projects it belongs to after the agents are gone.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AgentMessage {
+    pub at_unix: i64,
+    pub from: Option<String>,
+    pub to: String,
+    pub text: String,
+    #[serde(default)]
+    pub from_dir: Option<String>,
+    #[serde(default)]
+    pub to_dir: Option<String>,
 }
 
 /// Something learned about a project, kept between sessions.
@@ -567,6 +585,10 @@ pub enum Request {
     ForgetMemory {
         id: i64,
     },
+    /// The last `limit` messages agents sent each other, oldest first.
+    Messages {
+        limit: usize,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -602,6 +624,7 @@ pub enum Response {
     },
     Memories(Vec<Memory>),
     Memory(Memory),
+    Messages(Vec<AgentMessage>),
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -639,6 +662,13 @@ pub enum Push {
         from: Option<String>,
         to: String,
         text: String,
+        // Older daemons don't send these.
+        #[serde(default)]
+        at_unix: i64,
+        #[serde(default)]
+        from_dir: Option<String>,
+        #[serde(default)]
+        to_dir: Option<String>,
     },
     /// An agent is starting in terminal `id` and its worktree needs a
     /// branch. Only sent to connections that asked with `NameWorktrees`.

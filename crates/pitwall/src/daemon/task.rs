@@ -144,6 +144,8 @@ pub struct Task {
     /// Held while a message is typed in, so two arriving at once don't
     /// interleave their keystrokes.
     pub typing: tokio::sync::Mutex<()>,
+    /// Local servers it printed the address of (`http://localhost:5173`).
+    servers: Mutex<pitwall_core::servers::Seen>,
     pub out_tx: broadcast::Sender<Vec<u8>>,
     writer: Mutex<Box<dyn Write + Send>>,
     /// Answers to the terminal's queries, written by a thread of their own:
@@ -484,9 +486,12 @@ fn repaint(term: &mut vt100::Parser<Titles>, rows: u16, cols: u16) -> Vec<u8> {
 }
 
 fn agent_config(cfg: &Config, agent: &str) -> Result<AgentConfig> {
+    // An agent CLI the app offered because it found it installed, which
+    // the config doesn't name.
     cfg.agents
         .get(agent)
         .cloned()
+        .or_else(|| pitwall_core::config::installed_agent(agent))
         .ok_or_else(|| anyhow!("unknown agent `{agent}` (configure it under [agents.{agent}])"))
 }
 
@@ -771,6 +776,7 @@ impl Saved {
                 .or(self.place.branch.as_ref().map(|_| &self.place.cwd))
                 .map(|p| p.display().to_string()),
             resume: None,
+            servers: vec![],
         }
     }
 }
@@ -1061,6 +1067,8 @@ impl Task {
                     "{program} rejected pitwall's hook config; starting {id} without pitwall's policy"
                 );
             }
+            cmd.arg("-c");
+            cmd.arg(pitwall_core::agents::codex_instructions());
         }
         for a in own_args.iter().chain(&req.args).chain(extra) {
             cmd.arg(a);
@@ -1191,6 +1199,7 @@ impl Task {
                 Titles::default(),
             )),
             typing: tokio::sync::Mutex::new(()),
+            servers: Mutex::default(),
             reflowed: tokio::sync::watch::channel(0).0,
             out_tx,
             writer: Mutex::new(writer),
@@ -1244,6 +1253,10 @@ impl Task {
                                 let _ = t.out_tx.send(buf[..n].to_vec());
                                 std::mem::take(&mut term.callbacks_mut().replies)
                             };
+                            // An SSH session's localhost is the other machine's.
+                            if t.host.is_none() {
+                                t.servers.lock().unwrap().feed(&buf[..n]);
+                            }
                             if !replies.is_empty() {
                                 let _ = t.replies.try_send(replies);
                             }
@@ -1437,6 +1450,11 @@ impl Task {
                 agent: r.program.clone(),
                 line: r.line(),
             }),
+            servers: if exited {
+                vec![]
+            } else {
+                self.servers.lock().unwrap().live()
+            },
         }
     }
 

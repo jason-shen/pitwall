@@ -58,6 +58,17 @@ pub fn command(prog: &str) -> Command {
     c
 }
 
+/// Where `prog` is on that PATH, if it's installed. The shims, which stand
+/// in for every agent CLI whether it's installed or not, don't count.
+pub fn find(prog: &str) -> Option<PathBuf> {
+    let shims = crate::paths::shims();
+    path()
+        .split(':')
+        .filter(|d| Path::new(d) != shims)
+        .map(|d| Path::new(d).join(prog))
+        .find(|p| is_executable(p))
+}
+
 fn is_executable(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)

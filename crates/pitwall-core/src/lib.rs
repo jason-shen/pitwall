@@ -15,6 +15,7 @@ pub mod policy;
 pub mod prompt;
 pub mod proto;
 pub mod rename;
+pub mod servers;
 pub mod shellenv;
 pub mod tiller;
 pub mod tiller_rtc;

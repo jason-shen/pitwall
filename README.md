@@ -97,9 +97,11 @@ Terminals follow `cd`. A terminal that moves into another repo moves to that pro
 
 AGENTS lists the agents in every project, one row each, as herdr does: a status dot, `project · name`, and the title the agent gives its terminal (Claude Code's summary of the session), or what it's waiting on. Sort by **priority** (approve, blocked, done, working, idle) or **recent**. Clicking an agent switches to its project and shows it. An agent with its own worktree shows how much it has changed so far (files, lines added and removed), so you can tell finished agents apart without opening each. An agent handed a brief shows the brief's title and how many of its steps are ticked. Right-click for its Changes, its brief, Accept, kill or remove.
 
+**+ Agent** offers Claude Code, Codex and opencode, plus every other agent CLI pitwall finds installed: Gemini, Antigravity (`agy`), Qwen, Kimi, Cursor, Copilot, Hermes, aider, goose, amp, crush, droid and auggie. Their task is typed into them once they start, and after a daemon restart the ones that can resume (`agy`, `qwen` and `kimi` with `--continue`, Cursor with `resume`) pick up their last session. An `[agents.<name>]` of your own replaces the one pitwall would make.
+
 An agent you start yourself by typing `claude`, `codex` or another agent CLI into a pitwall terminal gets a worktree too, as one started with **+ Agent** does. Inside a repo it starts in the terminal's own worktree, in the same subfolder you were in; the shell stays where it was. The first time, the window asks what to call the branch (or lets you work in the checkout instead); with no window open it's named after the terminal, like `term-3`. Quit the agent and its changes open for review, with Accept over them; start another in the same terminal before accepting and it carries on in the same worktree. After Accept, pitwall offers to remove the worktree, and the terminal stays open. `PITWALL_NO_WORKTREE=1 claude` runs it in place, and turning off worktrees for new agents in Settings does the same for these. This works by putting small `claude`, `codex`, … scripts first on the terminal's PATH (in `~/.pitwall/shims`); for zsh, bash and fish, pitwall loads your own startup files and then puts them back in front, so a `~/.zshrc` that adds `~/.local/bin` doesn't hide them.
 
-Any terminal running claude, codex, opencode, gemini, agy (Antigravity), aider, goose, amp and other agent CLIs counts as an agent, whether pitwall started it or you typed it. When one is blocked on a numbered prompt, its choices show as buttons under it in the tree, so you can answer without opening it.
+Any terminal running claude, codex, opencode, gemini, agy (Antigravity), hermes, openclaw, aider, goose, amp and other agent CLIs counts as an agent, whether pitwall started it or you typed it. When one is blocked on a numbered prompt, its choices show as buttons under it in the tree, so you can answer without opening it.
 
 An agent running on a server, in a remote session, is listed too, as `machine · claude` with a **remote** badge. Locally all pitwall can see is `ssh`, so it reads the agent off the session's screen and title the way keel does: the agent's name leading the title (Claude Code's `✳ <topic>` counts), or its name on screen together with its own UI.
 
@@ -114,6 +116,8 @@ Whatever is on screen sits in a **card**. ⌘⇧D splits, and you can tile as ma
 - drag the gap between cards to resize them, double-click it to even them out;
 - ⌃⌥H / J / K / L move between cards, ⌃⌥⇧H / J / K / L swap, ⌃⌥Z maximizes, ⌃⌥W closes (rebind them in Settings → Shortcuts). They're on Ctrl+Option so plain Option keys reach the programs in the terminal;
 - right-click a title bar to maximize, swap, broadcast or close.
+
+When a terminal prints the address of a local web server (`http://localhost:5173`, `http://127.0.0.1:8080`), its card's title bar gets a **▶ :5173** button that opens it in your browser, for as long as something is listening there. So when an agent starts a dev server to show you what it built, it's one click away.
 
 **Broadcast** (⌘⇧B) sends your typing to every terminal card at once. While it's on, or once two remote sessions share the screen, a strip above the cards says where typing goes and turns it on or off, and broadcasting cards get an orange border.
 
@@ -209,7 +213,9 @@ pitwall brief tick 2                    # mark step 2 done (untick to undo)
 [message from agent builder; reply with: pitwall tell builder "..."] check the login fix, then tell me
 ```
 
-Claude Code agents started by pitwall are told all of this in their system prompt. For an agent you started yourself in a terminal, ask it to run `pitwall guide`. Every message shows as a toast in the app and is kept in the audit log.
+Agents don't need to be told about this. Claude Code gets it in its system prompt and Codex in its developer instructions, whether pitwall started them or you typed `claude` or `codex` in a terminal (instructions you pass yourself win). Antigravity, opencode and Kimi read it as a skill, which pitwall writes to `~/.agents/skills/pitwall` when it starts; it only applies inside pitwall, and deleting its first comment line keeps your own edits. So "ask my agent working on ai-sfu" goes to `pitwall agents` and `pitwall tell`. Any other agent can print it with `pitwall guide`.
+
+Each project's **Messages**, in the sidebar under Memory, keeps what its agents said to each other, oldest first, including what they said before the window opened. Click an agent's name to open it, or write to one of the project's agents yourself in the box at the bottom. Every message also shows as a toast and is kept in the audit log.
 
 ## Project memory
 

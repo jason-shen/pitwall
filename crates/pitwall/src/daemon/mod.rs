@@ -826,6 +826,20 @@ fn write_shims() -> Result<()> {
     Ok(())
 }
 
+fn write_skill() -> Result<()> {
+    let path = paths::agent_skill();
+    let text = pitwall_core::agents::skill();
+    match std::fs::read_to_string(&path) {
+        Ok(old) if old == text || !old.contains(pitwall_core::agents::SKILL_MARK) => return Ok(()),
+        _ => {}
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&path, text)?;
+    Ok(())
+}
+
 // A ~/.zshrc that puts ~/.local/bin first (where Claude Code installs
 // itself) would hide the shims, so they go back in front before each
 // prompt. zsh reads each startup file from ZDOTDIR as it gets to it, so
@@ -871,6 +885,9 @@ pub async fn run() -> Result<()> {
 
     if let Err(e) = write_shims() {
         tracing::warn!("agents started in terminals won't get worktrees: {e:#}");
+    }
+    if let Err(e) = write_skill() {
+        tracing::warn!("agents other than Claude and Codex won't know about pitwall: {e:#}");
     }
     let (snap_tx, snap_rx) = mpsc::unbounded_channel();
     let d = Arc::new(Daemon::new(cfg, snap_tx));

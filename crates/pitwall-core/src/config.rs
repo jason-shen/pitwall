@@ -175,7 +175,63 @@ impl Default for Config {
     }
 }
 
+/// Agent CLIs that can be picked for a new agent once installed, with the
+/// arguments that bring back their last session. A prompt is typed in rather
+/// than passed: each takes an interactive prompt its own way. Entries in
+/// [agents] win.
+const INSTALLABLE: &[(&str, &[&str], &[&str])] = &[
+    // (program, args, resume_args)
+    ("gemini", &[], &[]),
+    ("agy", &[], &["--continue"]),
+    ("qwen", &[], &["--continue"]),
+    ("kimi", &[], &["--continue"]),
+    ("cursor-agent", &[], &["resume"]),
+    ("copilot", &[], &[]),
+    ("hermes", &[], &[]),
+    ("aider", &[], &[]),
+    ("goose", &["session"], &["-r"]),
+    ("amp", &[], &[]),
+    ("crush", &[], &[]),
+    ("droid", &[], &[]),
+    ("auggie", &[], &[]),
+];
+
+/// An agent from `INSTALLABLE`, if it's on your shell's PATH.
+pub fn installed_agent(name: &str) -> Option<AgentConfig> {
+    let (prog, args, resume) = INSTALLABLE.iter().find(|(p, ..)| *p == name)?;
+    crate::shellenv::find(prog)?;
+    let strings = |v: &[&str]| v.iter().map(|s| s.to_string()).collect();
+    Some(AgentConfig {
+        command: prog.to_string(),
+        args: strings(args),
+        env: BTreeMap::new(),
+        prompt_mode: "type".into(),
+        hooks: None,
+        attention_on_idle: true,
+        resume_args: strings(resume),
+    })
+}
+
 impl Config {
+    /// Offer the agent CLIs you have installed that [agents] doesn't
+    /// mention, so they can be picked without editing the config. One
+    /// configured under another name, by its command, counts as mentioned.
+    pub fn add_installed_agents(&mut self) {
+        for (prog, ..) in INSTALLABLE {
+            let named = self.agents.contains_key(*prog)
+                || self
+                    .agents
+                    .values()
+                    .any(|a| Path::new(&a.command).file_name().is_some_and(|f| f == *prog));
+            if named {
+                continue;
+            }
+            if let Some(a) = installed_agent(prog) {
+                self.agents.insert(prog.to_string(), a);
+            }
+        }
+    }
+
     /// Load `~/.config/pitwall/config.toml` (if present) merged over the
     /// defaults. Sections it doesn't know, like the app's `[app]` and
     /// `[keys]`, are left alone.

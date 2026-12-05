@@ -63,6 +63,10 @@ pub fn worktrees() -> PathBuf {
 pub fn shims() -> PathBuf {
     home().join("shims")
 }
+/// pitwall's Agent Skill, in the folder the agent CLIs share.
+pub fn agent_skill() -> PathBuf {
+    expand("~/.agents/skills/pitwall/SKILL.md")
+}
 /// Startup files that load yours and then put the shims back in front.
 pub fn shell_init() -> PathBuf {
     home().join("shell")

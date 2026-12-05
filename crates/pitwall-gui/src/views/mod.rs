@@ -16,6 +16,7 @@ mod gitview;
 mod hosts;
 mod keys;
 mod memory;
+mod messages;
 mod tiller;
 mod tour;
 
@@ -53,6 +54,8 @@ pub(crate) enum Action {
         pinned: bool,
     },
     EditMemory(i64, pitwall_core::proto::MemoryEdit),
+    /// Type a message from you into an agent's prompt: (to, text).
+    SendMessage(String, String),
     ForgetMemory(i64),
     OpenTerm(String),
     OpenFile(String, Option<usize>),
@@ -1181,6 +1184,9 @@ fn project_rows(ui: &mut Ui, app: &App, root: &str, acts: &mut Vec<Action>) {
         let n = memory::to_review(app, root);
         let right = (n > 0).then(|| (trf!("{n} to review", n = n), AMBER));
         row(ui, Child::Memory, "◆", tr("Memory"), right, acts);
+        let n = messages::count(app, root);
+        let right = (n > 0).then(|| (n.to_string(), MUTED));
+        row(ui, Child::Messages, "✉", tr("Messages"), right, acts);
     }
     for entry in app.briefs(root) {
         let (path, title) = (entry.path.clone(), entry.title.clone());
@@ -2767,6 +2773,7 @@ fn child_label(app: &App, t: &Target) -> String {
         Child::Changes => tr("Changes").into(),
         Child::Files => tr("Files").into(),
         Child::Memory => tr("Memory").into(),
+        Child::Messages => tr("Messages").into(),
         Child::File(p) => {
             let dir = app.item_dir(&t.item);
             p.strip_prefix(&dir).unwrap_or(p).display().to_string()
@@ -3046,6 +3053,19 @@ fn card(
                 key = crate::keys::hint("broadcast")
             ));
     }
+    if t.child == Child::Terminal {
+        let ports = app.tasks.get(&t.item).map(|t| t.servers.clone()).unwrap_or_default();
+        for port in ports.iter().rev().take(3) {
+            let url = format!("http://localhost:{port}");
+            if hb
+                .small_button(format!("▶ :{port}"))
+                .on_hover_text(trf!("Open {url} in your browser", url = url))
+                .clicked()
+            {
+                hb.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
+        }
+    }
     if matches!(t.child, Child::Files | Child::File(_)) {
         if hb
             .add(egui::Button::new(RichText::new(tr("change")).small().color(ACCENT)).frame(false))
@@ -3081,7 +3101,10 @@ fn card(
     // An open file keeps its own buffer, so it shows either way: a brief
     // stays visible while an agent beside it fills it in.
     let loaded = app.ctx_task.as_deref() == Some(t.item.as_str());
-    if !loaded && !matches!(t.child, Child::Terminal | Child::File(_) | Child::Memory) {
+    if !loaded && !matches!(
+            t.child,
+            Child::Terminal | Child::File(_) | Child::Memory | Child::Messages
+        ) {
         ui.painter().text(
             body.center(),
             Align2::CENTER_CENTER,
@@ -3117,6 +3140,7 @@ fn card(
         }
         Child::File(path) => file_card(ui, app, side, &path, body, &resp, focused, acts),
         Child::Memory => memory::body(ui, app, side, body, &t.item, acts),
+        Child::Messages => messages::body(ui, app, side, body, &t.item, acts),
     }
 }
 
@@ -6104,6 +6128,7 @@ pub(crate) fn apply(app: &mut App, a: Action) {
             pinned,
         } => app.remember(&root, text, kind, pinned),
         Action::EditMemory(id, e) => app.edit_memory(id, e),
+        Action::SendMessage(to, text) => app.send_message(to, text),
         Action::ForgetMemory(id) => app.forget_memory(id),
         Action::OpenTerm(id) => app.open_item(&id),
         Action::OpenFile(f, line) => {

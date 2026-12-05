@@ -34,6 +34,17 @@ pub async fn run(program: &str, args: &[String]) -> Result<()> {
         cmd.arg("--settings")
             .arg(crate::daemon::task::memory_settings(&exe));
     }
+    match guide_flag(program, args) {
+        Some(Guide::Claude) => {
+            cmd.arg("--append-system-prompt")
+                .arg(pitwall_core::agents::GUIDE);
+        }
+        Some(Guide::Codex) => {
+            cmd.arg("-c")
+                .arg(pitwall_core::agents::codex_instructions());
+        }
+        None => {}
+    }
     cmd.args(args);
     let dir = match session_dir(program, args) {
         Some(d) => Some(d),
@@ -62,15 +73,50 @@ fn memory_hooks(program: &str, args: &[String]) -> bool {
     {
         return false;
     }
-    let session = match args.first() {
-        None => true,
-        Some(a) if NO_WORK.contains(&a.as_str()) => false,
-        Some(a) => a.starts_with('-') || a.contains(char::is_whitespace),
-    };
-    session
+    session(args)
         && pitwall_core::config::Config::load()
             .map(|c| c.memory.enabled)
             .unwrap_or(false)
+}
+
+/// A session rather than a subcommand: no arguments, flags, or a prompt.
+fn session(args: &[String]) -> bool {
+    match args.first() {
+        None => true,
+        Some(a) if NO_WORK.contains(&a.as_str()) => false,
+        Some(a) => a.starts_with('-') || a.contains(char::is_whitespace),
+    }
+}
+
+enum Guide {
+    Claude,
+    Codex,
+}
+
+/// How a `claude` or `codex` typed here learns it can reach the other
+/// agents, as one pitwall started would. The others read the skill in
+/// ~/.agents/skills. Instructions you pass yourself win.
+fn guide_flag(program: &str, args: &[String]) -> Option<Guide> {
+    std::env::var_os("PITWALL_TASK_ID")?;
+    match program {
+        "claude"
+            if session(args)
+                && !args.iter().any(|a| {
+                    a.starts_with("--append-system-prompt") || a.starts_with("--system-prompt")
+                }) =>
+        {
+            Some(Guide::Claude)
+        }
+        // -c goes before any subcommand, so `codex resume` and `codex exec`
+        // get it too.
+        "codex"
+            if !args.first().is_some_and(|a| NO_WORK.contains(&a.as_str()))
+                && !args.iter().any(|a| a.contains("developer_instructions")) =>
+        {
+            Some(Guide::Codex)
+        }
+        _ => None,
+    }
 }
 
 /// `claude --resume <id>` has to run in the folder the session started in,

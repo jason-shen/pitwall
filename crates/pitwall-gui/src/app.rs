@@ -10,7 +10,8 @@ use pitwall_core::config::Config;
 use pitwall_core::editor::Editor;
 use pitwall_core::git::{self, Branch, Change, Commit, DiffMode, ParsedDiff};
 use pitwall_core::proto::{
-    Approval, ApprovalSource, Memory, MemoryDraft, MemoryEdit, MemoryKind, NewTask, Push, Request,
+    AgentMessage, Approval, ApprovalSource, Memory, MemoryDraft, MemoryEdit, MemoryKind, NewTask, Push,
+    Request,
     Response, SnapshotInfo, TaskInfo, TaskStatus,
 };
 use pitwall_core::tree::Tree;
@@ -30,6 +31,8 @@ pub enum Child {
     File(PathBuf),
     /// The project's memory.
     Memory,
+    /// What the project's agents have said to each other.
+    Messages,
 }
 
 /// One card's content: which task, and which of its children.
@@ -373,6 +376,7 @@ pub enum Reply {
         root: String,
         result: Result<Vec<Memory>, String>,
     },
+    Messages(Result<Vec<AgentMessage>, String>),
 }
 
 /// A project's memories, from the daemon.
@@ -381,6 +385,16 @@ pub struct MemList {
     pub loading: bool,
     /// Changed since it was fetched; fetched again when next shown.
     pub dirty: bool,
+}
+
+/// How many messages between agents the window holds on to.
+const MESSAGES_KEPT: usize = 500;
+
+/// What's typed in the Messages view.
+#[derive(Default)]
+pub struct MsgUi {
+    pub draft: String,
+    pub to: Option<String>,
 }
 
 /// What's typed in the Memory view.
@@ -656,6 +670,10 @@ pub struct App {
     /// Each project's memories as last fetched, by its root.
     pub memories: HashMap<String, MemList>,
     pub mem_ui: MemUi,
+    /// Messages between agents, all projects, oldest first. None until the
+    /// daemon has sent the ones from before the window opened.
+    pub messages: Option<Vec<AgentMessage>>,
+    pub msg_ui: MsgUi,
     pub ask_branch: Option<AskBranch>,
     /// When you last typed; a dialog doesn't open under your fingers.
     last_typed: Instant,
@@ -798,7 +816,8 @@ impl App {
         let (tx, rx) = std::sync::mpsc::channel();
         let shown: net::Shown = Default::default();
         net::start(&rt, ctx.clone(), tx.clone(), shown.clone());
-        let cfg = Config::load().unwrap_or_default();
+        let mut cfg = Config::load().unwrap_or_default();
+        cfg.add_installed_agents();
         // Installed here, not on the first frame: egui only swaps fonts in at
         // the start of a pass, and drawing with the unregistered "terminal"
         // family panics.
@@ -862,6 +881,8 @@ impl App {
             last_leftovers: Instant::now() - Duration::from_secs(60),
             memories: HashMap::new(),
             mem_ui: MemUi::default(),
+            messages: None,
+            msg_ui: MsgUi::default(),
             ask_branch: None,
             last_typed: Instant::now(),
             reviews_due: vec![],
@@ -2070,6 +2091,7 @@ impl App {
                     // banner up until the next periodic check, which an idle
                     // window can take most of a minute to reach.
                     self.daemon_outdated = daemon_outdated();
+                    self.fetch_messages();
                     self.tasks = tasks.into_iter().map(|t| (t.id.clone(), t)).collect();
                     self.approvals = approvals.into_iter().map(|a| (a.id, a)).collect();
                     // Re-attach every terminal we show.
@@ -2519,12 +2541,31 @@ impl App {
                 }
             }
             Push::Ops(_) => {}
-            Push::Message { from, to, text } => {
+            Push::Message {
+                from,
+                to,
+                text,
+                at_unix,
+                from_dir,
+                to_dir,
+            } => {
                 let short: String = text.chars().take(80).collect();
                 self.notify(
                     format!("{} → {to}: {short}", from.as_deref().unwrap_or(tr("you"))),
                     false,
                 );
+                if let Some(list) = &mut self.messages {
+                    list.push(AgentMessage {
+                        at_unix: if at_unix > 0 { at_unix } else { pitwall_core::now_unix() },
+                        from,
+                        to,
+                        text,
+                        from_dir,
+                        to_dir,
+                    });
+                    let extra = list.len().saturating_sub(MESSAGES_KEPT);
+                    list.drain(..extra);
+                }
             }
             Push::AskWorktreeName { id, repo, suggest } => {
                 let repo = PathBuf::from(repo);
@@ -2572,6 +2613,57 @@ impl App {
         self.client.is_some()
             && !self.daemon_outdated
             && self.daemon_version.as_deref() == Some(pitwall_core::VERSION)
+    }
+
+    /// The messages from before the window opened. New ones come pushed.
+    /// A daemon older than the app doesn't know the request.
+    fn fetch_messages(&mut self) {
+        self.messages = None;
+        if !self.daemon_has_memory() {
+            return;
+        }
+        self.call(Request::Messages { limit: MESSAGES_KEPT }, |r| {
+            Some(Reply::Messages(match r {
+                Ok(Response::Messages(v)) => Ok(v),
+                Ok(Response::Error(e)) | Err(e) => Err(e),
+                Ok(_) => Err("unexpected reply".into()),
+            }))
+        });
+    }
+
+    /// The messages in project `root`: either side's agent works there. A
+    /// message keeps the folders its agents were in, since ids get reused
+    /// after the agents are gone; the live agent counts when it has none.
+    pub fn messages_in(&self, root: &str) -> Vec<&AgentMessage> {
+        let side = |id: Option<&str>, dir: Option<&str>| match dir {
+            Some(d) => self.project_for(d) == root,
+            None => id
+                .and_then(|i| self.tasks.get(i))
+                .is_some_and(|t| self.project_of(t) == root),
+        };
+        self.messages
+            .iter()
+            .flatten()
+            .filter(|m| {
+                side(m.from.as_deref(), m.from_dir.as_deref())
+                    || side(Some(&m.to), m.to_dir.as_deref())
+            })
+            .collect()
+    }
+
+    /// Type `text` into agent `to`'s prompt, from you.
+    pub fn send_message(&mut self, to: String, text: String) {
+        self.call(
+            Request::Prompt {
+                id: to,
+                text,
+                from: None,
+            },
+            |r| match r {
+                Ok(Response::Error(e)) | Err(e) => Some(Reply::Notice(e, true)),
+                _ => None,
+            },
+        );
     }
 
     pub fn memories_of(&mut self, root: &str) -> Option<&MemList> {
@@ -2829,6 +2921,11 @@ impl App {
                 self.leftovers_running = false;
                 self.leftovers = v.into_iter().map(|(p, repo, l)| (p, (repo, l))).collect();
             }
+            Reply::Messages(r) => match r {
+                Ok(v) => self.messages = Some(v),
+                // Live ones still arrive; only the history is missing.
+                Err(_) => self.messages = Some(vec![]),
+            },
             Reply::Memories { root, result } => {
                 // Changed again while this was on its way: fetch once more.
                 let dirty = self.memories.get(&root).is_some_and(|m| m.dirty);

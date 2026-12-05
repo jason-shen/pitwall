@@ -325,15 +325,30 @@ async fn handle(d: &Arc<Daemon>, conn: &Arc<Conn>, req: Request) -> Result<Respo
                 );
             }
             t.write(b"\r")?;
+            let to_dir = Some(home_of(&info));
+            let from_dir = from
+                .as_deref()
+                .and_then(|f| d.task(f).ok())
+                .map(|f| home_of(&f.info()));
             d.audit.log(serde_json::json!({
                 "source": "agent", "event": "message", "from": from, "to": t.id, "text": text,
+                "from_dir": from_dir, "to_dir": to_dir,
             }));
             d.emit(Push::Message {
                 from,
                 to: t.id.clone(),
                 text,
+                at_unix: chrono::Utc::now().timestamp(),
+                from_dir,
+                to_dir,
             });
             Response::Ok
+        }
+        Request::Messages { limit } => {
+            let path = paths::audit_log();
+            let list = tokio::task::spawn_blocking(move || super::audit::messages(&path, limit))
+                .await?;
+            Response::Messages(list)
         }
         Request::Brief { id, step, done } => {
             // Two ticks at once would each read the old file and one would
@@ -629,6 +644,14 @@ fn nix_kill_self() -> std::io::Result<()> {
     } else {
         Err(std::io::Error::last_os_error())
     }
+}
+
+/// The folder a task's work belongs to: its repo, or where it is now.
+fn home_of(t: &pitwall_core::proto::TaskInfo) -> String {
+    t.repo
+        .clone()
+        .or_else(|| t.live_cwd.clone())
+        .unwrap_or_else(|| t.cwd.clone())
 }
 
 #[cfg(test)]
