@@ -19,6 +19,8 @@ pub const AGENT_PROGRAMS: &[&str] = &[
     "copilot",
     "cline",
     "auggie",
+    // Antigravity's CLI.
+    "agy",
 ];
 
 /// The agent a task runs: the one pitwall started, or one typed into a
@@ -43,6 +45,7 @@ const NAMES: &[(&str, &str)] = &[
     ("aider", "aider"),
     ("copilot", "copilot"),
     ("cursor agent", "cursor-agent"),
+    ("antigravity", "agy"),
 ];
 
 // Bottom-of-screen text only an agent's own UI shows.
@@ -155,6 +158,7 @@ mod tests {
     fn agents_over_ssh() {
         assert_eq!(agent_on_screen("✳ Fix login bug", "", ""), Some("claude"));
         assert_eq!(agent_on_screen("codex", "", ""), Some("codex"));
+        assert_eq!(agent_on_screen("agy", "", ""), Some("agy"));
         assert_eq!(agent_on_screen("jason@box: ~", "$ ", ""), None);
         let banner = "✻ Welcome to Claude Code!\n";
         assert_eq!(agent_on_screen("", "? for shortcuts", banner), Some("claude"));

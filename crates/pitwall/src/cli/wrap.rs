@@ -18,6 +18,8 @@ use pitwall_core::proto::{Request, Response};
 const NO_WORK: &[&str] = &[
     "--version", "-v", "-V", "--help", "-h", "help", "version", "mcp", "config", "update",
     "upgrade", "doctor", "login", "logout", "auth", "install", "setup-token", "completion",
+    "plugin", "plugins", "agents", "models", "usage", "changelog", "conversations",
+    "remote-control", "mic-serve",
 ];
 
 pub async fn run(program: &str, args: &[String]) -> Result<()> {
