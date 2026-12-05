@@ -698,3 +698,5 @@
 "Its work is reviewed again after its next change" = "다음 변경 후 다시 리뷰합니다"
 "Review its work after each turn" = "턴마다 작업 리뷰"
 "A reviewer checks each change against what you asked for" = "리뷰어가 변경마다 요청한 내용과 비교해 확인합니다"
+"Start again" = "다시 시작"
+"{agent} can't pick up its last session, so this starts a new one. Types: {line}" = "{agent}은(는) 지난 세션을 이어갈 수 없어 새 세션을 시작합니다. 입력: {line}"

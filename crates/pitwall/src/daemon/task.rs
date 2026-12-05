@@ -731,6 +731,9 @@ fn running_agent(cfg: &Config, pid: u32) -> Option<Ran> {
     if !pitwall_core::agents::AGENT_PROGRAMS.contains(&program.as_str()) {
         return None;
     }
+    // Agents the app offers because they're installed (agy, gemini, kimi,
+    // ...) aren't in [agents], so the built-in list is asked too. One with
+    // no way to resume is still offered back, to start afresh.
     let args = match pitwall_core::claude::live_session(pid).filter(|_| program == "claude") {
         Some(id) => vec!["--resume".into(), id],
         None => cfg
@@ -741,7 +744,9 @@ fn running_agent(cfg: &Config, pid: u32) -> Option<Ran> {
                     || Path::new(&a.command).file_name().is_some_and(|n| n == program.as_str())
             })
             .map(|(_, a)| a.resume_args.clone())
-            .filter(|a| !a.is_empty())?,
+            .filter(|a| !a.is_empty())
+            .or_else(|| pitwall_core::config::known_resume_args(&program))
+            .unwrap_or_default(),
     };
     Some(Ran {
         program,
@@ -1486,6 +1491,7 @@ impl Task {
             resume: self.offer.lock().unwrap().as_ref().map(|r| ResumeOffer {
                 agent: r.program.clone(),
                 line: r.line(),
+                fresh: r.args.is_empty(),
             }),
             review: self.review.lock().unwrap().info.clone(),
             servers: if exited {
@@ -2122,6 +2128,36 @@ mod turn_tests {
         assert!(!wt.exists());
 
         t.kill();
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn agents_not_in_the_config_are_offered_back_too() {
+        // A copy of sleep named after the agent: what the daemon sees when
+        // you type `agy` into a terminal.
+        let tmp = std::env::temp_dir().join(format!("pitwall-ran-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let cfg = Config::default();
+        for (program, args) in [("agy", vec!["--continue"]), ("hermes", vec![])] {
+            let bin = tmp.join(program);
+            std::fs::copy("/bin/sleep", &bin).unwrap();
+            let mut child = std::process::Command::new(&bin)
+                .arg("30")
+                .current_dir(&tmp)
+                .spawn()
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+            let ran = running_agent(&cfg, child.id());
+            let _ = child.kill();
+            let _ = child.wait();
+            let ran = ran.unwrap_or_else(|| panic!("{program} wasn't noticed"));
+            assert_eq!(ran.program, program);
+            assert_eq!(ran.args, args);
+            assert_eq!(
+                ran.cwd.canonicalize().unwrap(),
+                tmp.canonicalize().unwrap()
+            );
+        }
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

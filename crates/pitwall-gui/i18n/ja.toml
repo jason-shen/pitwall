@@ -698,3 +698,5 @@
 "Its work is reviewed again after its next change" = "次に変更があれば再びレビューされます"
 "Review its work after each turn" = "ターンごとに作業をレビューする"
 "A reviewer checks each change against what you asked for" = "レビュアーが変更ごとに依頼内容と照らして確認します"
+"Start again" = "もう一度起動"
+"{agent} can't pick up its last session, so this starts a new one. Types: {line}" = "{agent} は前回のセッションを再開できないため、新しいセッションを開始します。入力：{line}"

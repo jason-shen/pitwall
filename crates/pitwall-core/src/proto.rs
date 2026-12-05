@@ -135,6 +135,9 @@ pub struct ResumeOffer {
     pub agent: String,
     /// Typed into the terminal to start it again where it was.
     pub line: String,
+    /// It has no way to pick up its last session, so this starts a new one.
+    #[serde(default)]
+    pub fresh: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

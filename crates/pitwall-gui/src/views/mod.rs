@@ -4051,15 +4051,21 @@ fn resume_bar(
     if child.button(tr("Dismiss")).clicked() {
         acts.push(Action::DismissResume(id.to_string()));
     }
-    let resume = egui::Button::new(
-        RichText::new(tr("Resume"))
-            .color(theme::c::ON_ACCENT)
-            .strong(),
-    )
-    .fill(ACCENT);
+    let label = if offer.fresh { tr("Start again") } else { tr("Resume") };
+    let resume = egui::Button::new(RichText::new(label).color(theme::c::ON_ACCENT).strong())
+        .fill(ACCENT);
+    let hover = if offer.fresh {
+        trf!(
+            "{agent} can't pick up its last session, so this starts a new one. Types: {line}",
+            agent = offer.agent,
+            line = offer.line
+        )
+    } else {
+        trf!("Types: {line}", line = offer.line)
+    };
     if child
         .add(resume)
-        .on_hover_text(trf!("Types: {line}", line = offer.line))
+        .on_hover_text(hover)
         .clicked()
     {
         acts.push(Action::Input(

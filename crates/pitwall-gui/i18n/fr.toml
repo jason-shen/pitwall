@@ -698,3 +698,5 @@
 "Its work is reviewed again after its next change" = "Son travail est relu à nouveau après sa prochaine modification"
 "Review its work after each turn" = "Relire son travail après chaque tour"
 "A reviewer checks each change against what you asked for" = "Un relecteur compare chaque modification à ce que vous avez demandé"
+"Start again" = "Relancer"
+"{agent} can't pick up its last session, so this starts a new one. Types: {line}" = "{agent} ne peut pas reprendre sa dernière session, cela en démarre donc une nouvelle. Tape : {line}"

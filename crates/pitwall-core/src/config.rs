@@ -196,6 +196,13 @@ const INSTALLABLE: &[(&str, &[&str], &[&str])] = &[
     ("auggie", &[], &[]),
 ];
 
+/// How to pick up an agent CLI's last session in its folder, for the ones
+/// pitwall knows without being configured. Empty when it has no way to.
+pub fn known_resume_args(program: &str) -> Option<Vec<String>> {
+    let (.., resume) = INSTALLABLE.iter().find(|(p, ..)| *p == program)?;
+    Some(resume.iter().map(|s| s.to_string()).collect())
+}
+
 /// An agent from `INSTALLABLE`, if it's on your shell's PATH.
 pub fn installed_agent(name: &str) -> Option<AgentConfig> {
     let (prog, args, resume) = INSTALLABLE.iter().find(|(p, ..)| *p == name)?;

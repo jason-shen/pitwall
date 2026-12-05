@@ -698,3 +698,5 @@
 "Its work is reviewed again after its next change" = "它下次改动后会再次审查"
 "Review its work after each turn" = "每轮结束后审查它的工作"
 "A reviewer checks each change against what you asked for" = "审查者会对照你的要求检查每次改动"
+"Start again" = "重新启动"
+"{agent} can't pick up its last session, so this starts a new one. Types: {line}" = "{agent} 无法接上上次的会话，所以会开始一个新会话。输入：{line}"

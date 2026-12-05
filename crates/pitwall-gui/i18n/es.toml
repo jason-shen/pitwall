@@ -698,3 +698,5 @@
 "Its work is reviewed again after its next change" = "Su trabajo se revisa de nuevo tras su próximo cambio"
 "Review its work after each turn" = "Revisar su trabajo después de cada turno"
 "A reviewer checks each change against what you asked for" = "Un revisor compara cada cambio con lo que pediste"
+"Start again" = "Volver a iniciar"
+"{agent} can't pick up its last session, so this starts a new one. Types: {line}" = "{agent} no puede retomar su última sesión, así que esto inicia una nueva. Escribe: {line}"
