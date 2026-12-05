@@ -4729,7 +4729,7 @@ fn new_form(ctx: &egui::Context, app: &mut App) {
                         ui.end_row();
                         if in_repo && f.worktree && app_reviews {
                             ui.label("");
-                            ui.checkbox(&mut f.review_auto, tr("Fix what the reviewer finds without asking me"));
+                            ui.vertical(|ui| review_boxes(ui, &mut f.review));
                             ui.end_row();
                         }
                         if in_repo && f.worktree {
@@ -4977,6 +4977,18 @@ fn review_ask(ctx: &egui::Context, app: &mut App) {
     }
 }
 
+/// Whether a new agent's work is reviewed, and whether what's found goes
+/// straight back to it.
+fn review_boxes(ui: &mut Ui, r: &mut crate::app::ReviewChoice) {
+    ui.checkbox(&mut r.on, tr("Review its work after each turn"))
+        .on_hover_text(tr("A reviewer checks each change against what you asked for"));
+    ui.add_enabled_ui(r.on, |ui| {
+        ui.indent("review-auto", |ui| {
+            ui.checkbox(&mut r.auto, tr("Fix what the reviewer finds without asking me"));
+        });
+    });
+}
+
 /// Typing `claude` in a terminal inside a repo gives it a worktree; this
 /// asks what to call its branch while the terminal waits.
 fn ask_branch(ctx: &egui::Context, app: &mut App) {
@@ -5024,7 +5036,7 @@ fn ask_branch(ctx: &egui::Context, app: &mut App) {
             }
             if reviews {
                 ui.add_space(4.0);
-                ui.checkbox(&mut a.review_auto, tr("Fix what the reviewer finds without asking me"));
+                review_boxes(ui, &mut a.review);
             }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
@@ -5876,7 +5888,7 @@ fn settings_window(ctx: &egui::Context, app: &mut App) {
                 });
                 ui.checkbox(&mut s.review_agents, tr("Review each agent's work when it finishes a turn"))
                     .on_hover_text(tr(
-                        "For agents on their own worktree. The reviewer checks the change against what you asked for; Claude or Codex runs it.",
+                        "For agents on their own worktree. The reviewer checks the change against what you asked for; Claude or Codex runs it. New agents start with it on and you can untick it for one; off here, nothing is reviewed.",
                     ));
                 ui.add_enabled(
                     s.review_agents,

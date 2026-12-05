@@ -1,5 +1,5 @@
 //! Debug builds only: `PITWALL_SHOT=/tmp/shot` steps through the screens listed in
-//! `PITWALL_SHOT_STEPS` (empty, terminal, changes, files, memory, messages, open:<id>, reviewask:<id>, file:<path>, bar[:query], settings, newagent, approval, toast, join:<pane>:<tab>, separate:<pane>, connect:<hosts>, fleet:<hosts>:<command>, addremote:<addr>[:<name>], saveremote, group:<name>, move:<remote>:<group>, remove:<remote>, projects, remotes, keystab, tillertab, tillerform, tillerlocal:<helper>, tilleropen:<session>, termfile:<path>, closefile, welcome, tour:<n>, lang:<code>, keypw:<pw>, addkey:<name>:<service>:<secret>, reveal:<pw>, startreview, auto, drop:<path>, split, select, size:WxH), saves a BMP of the
+//! `PITWALL_SHOT_STEPS` (empty, terminal, changes, files, memory, messages, open:<id>, reviewask:<id>, askbranch:<dir>, file:<path>, bar[:query], settings, newagent, approval, toast, join:<pane>:<tab>, separate:<pane>, connect:<hosts>, fleet:<hosts>:<command>, addremote:<addr>[:<name>], saveremote, group:<name>, move:<remote>:<group>, remove:<remote>, projects, remotes, keystab, tillertab, tillerform, tillerlocal:<helper>, tilleropen:<session>, termfile:<path>, closefile, welcome, tour:<n>, lang:<code>, keypw:<pw>, addkey:<name>:<service>:<secret>, reveal:<pw>, startreview, auto, drop:<path>, split, select, size:WxH), saves a BMP of the
 //! window after each, then quits. Lets UI changes be checked without screen
 //! recording permission.
 
@@ -131,6 +131,20 @@ impl DevShot {
                 Some(("cmd", k)) => self.key = egui::Key::from_name(k).map(|k| (k, false)),
                 Some(("file", f)) => app.open_file(f, Some(1)),
                 Some(("open", id)) => app.open_item(id),
+                // The branch dialog a terminal agent gets, for the repo `dir`.
+                Some(("askbranch", dir)) => {
+                    if app.ask_branch.is_none() {
+                        let id = app.tasks.keys().next().cloned().unwrap_or_default();
+                        app.ask_branch = Some(crate::app::AskBranch {
+                            id,
+                            repo: dir.into(),
+                            name: "fix-login".into(),
+                            problem: None,
+                            focus_set: true,
+                            review: app.review_choice(),
+                        });
+                    }
+                }
                 // A review of `id`'s work waiting on you, without running one.
                 Some(("reviewask", id)) => {
                     if app.review_asks.is_empty() {

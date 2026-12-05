@@ -170,6 +170,8 @@ pub struct Task {
     pub review: Mutex<super::review::Track>,
     /// Review findings go straight back to it, without asking you.
     pub review_auto: AtomicBool,
+    /// You chose not to have its work reviewed.
+    pub no_review: AtomicBool,
 }
 
 pub fn slug(s: &str) -> String {
@@ -674,6 +676,8 @@ pub struct Saved {
     #[serde(default)]
     pub review_auto: bool,
     #[serde(default)]
+    pub no_review: bool,
+    #[serde(default)]
     pub host: Option<String>,
     #[serde(default)]
     pub lent: Option<Place>,
@@ -883,6 +887,7 @@ impl Task {
         }
         t.auto.store(saved.auto, Ordering::Relaxed);
         t.review_auto.store(saved.review_auto, Ordering::Relaxed);
+        t.no_review.store(saved.no_review, Ordering::Relaxed);
         // A worktree removed by hand while the daemon was down isn't lent any more.
         *t.lent.lock().unwrap() = saved.lent.filter(|l| l.cwd.is_dir());
         // Its terminal is a new shell now; the agent that was in it went
@@ -909,6 +914,7 @@ impl Task {
             had_turn: self.state.lock().unwrap().had_turn,
             auto: self.auto.load(Ordering::Relaxed),
             review_auto: self.review_auto.load(Ordering::Relaxed),
+            no_review: self.no_review.load(Ordering::Relaxed),
             host: self.host.clone(),
             lent: self.lent.lock().unwrap().clone(),
             created_unix: self.created_unix,
@@ -1241,6 +1247,7 @@ impl Task {
             offer: Mutex::new(None),
             review: Mutex::default(),
             review_auto: AtomicBool::new(req.review_auto),
+            no_review: AtomicBool::new(req.no_review),
         });
 
         // Weak, so the task can go; its sender going ends this thread.

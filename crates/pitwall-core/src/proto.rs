@@ -223,6 +223,10 @@ pub struct NewTask {
     /// asking you first.
     #[serde(default)]
     pub review_auto: bool,
+    /// Don't review its work after each turn. Negative so a client that
+    /// doesn't know about reviews leaves them on.
+    #[serde(default)]
+    pub no_review: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -498,9 +502,12 @@ pub enum Request {
     WorktreeName {
         id: String,
         name: Option<String>,
-        /// As `NewTask::review_auto`, for the agent starting in it.
+        /// As `NewTask::review_auto` and `no_review`, for the agent
+        /// starting in it.
         #[serde(default)]
         review_auto: bool,
+        #[serde(default)]
+        no_review: bool,
     },
     /// Remove a terminal's worktree, and its branch once merged.
     ReturnWorktree {

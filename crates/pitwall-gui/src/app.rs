@@ -113,8 +113,15 @@ pub struct NewForm {
     pub branch_edited: bool,
     /// The last branch name checked, in which folder, and what was wrong.
     pub branch_check: std::cell::RefCell<Option<(String, String, Option<git::BranchProblem>)>>,
-    /// Hand review findings straight back to it.
-    pub review_auto: bool,
+    /// Review its work after each turn, and hand what's found straight
+    /// back to it.
+    pub review: ReviewChoice,
+}
+
+#[derive(Clone, Copy)]
+pub struct ReviewChoice {
+    pub on: bool,
+    pub auto: bool,
 }
 
 /// An agent is starting in a terminal, and its worktree needs a branch.
@@ -124,7 +131,7 @@ pub struct AskBranch {
     pub name: String,
     pub problem: Option<git::BranchProblem>,
     pub focus_set: bool,
-    pub review_auto: bool,
+    pub review: ReviewChoice,
 }
 
 /// A review of an agent's work that found something, waiting on you to say
@@ -1941,6 +1948,14 @@ impl App {
         }
     }
 
+    /// What a new agent starts with, from Settings.
+    pub fn review_choice(&self) -> ReviewChoice {
+        ReviewChoice {
+            on: self.settings.review_agents,
+            auto: self.settings.review_auto,
+        }
+    }
+
     /// Hand the waiting review back to its agent, or let it go.
     pub fn answer_review(&mut self, id: &str, send: bool, auto: bool) {
         self.review_asks.retain(|a| a.id != id);
@@ -2704,7 +2719,7 @@ impl App {
                     repo,
                     name,
                     focus_set: false,
-                    review_auto: self.settings.review_auto,
+                    review: self.review_choice(),
                 });
             }
             Push::WorktreeNamed { id } => {
@@ -2863,7 +2878,8 @@ impl App {
         let req = Request::WorktreeName {
             id: a.id,
             name,
-            review_auto: a.review_auto,
+            review_auto: a.review.auto,
+            no_review: !a.review.on,
         };
         self.call(req, move |r| {
             r.err().map(|e| Reply::Notice(format!("{id}: {e}"), true))
@@ -3201,7 +3217,7 @@ impl App {
             branch: String::new(),
             branch_edited: false,
             branch_check: Default::default(),
-            review_auto: self.settings.review_auto,
+            review: self.review_choice(),
         });
     }
 
@@ -3281,7 +3297,7 @@ impl App {
             branch: String::new(),
             branch_edited: false,
             branch_check: Default::default(),
-            review_auto: self.settings.review_auto,
+            review: self.review_choice(),
         });
     }
 
@@ -3303,7 +3319,7 @@ impl App {
             branch: String::new(),
             branch_edited: false,
             branch_check: Default::default(),
-            review_auto: self.settings.review_auto,
+            review: self.review_choice(),
         });
     }
 
@@ -3734,7 +3750,7 @@ impl App {
                     f.brief,
                     args,
                     branch,
-                    f.review_auto,
+                    f.review,
                 );
             }
             NewKind::Project => {
@@ -3801,8 +3817,8 @@ impl App {
         worktree: bool,
         dir: PathBuf,
     ) {
-        let auto = self.settings.review_auto;
-        self.create_task_with(agent, name, prompt, worktree, dir, None, vec![], None, auto)
+        let review = self.review_choice();
+        self.create_task_with(agent, name, prompt, worktree, dir, None, vec![], None, review)
     }
 
     pub fn create_task_with(
@@ -3815,7 +3831,7 @@ impl App {
         brief: Option<PathBuf>,
         args: Vec<String>,
         branch: Option<String>,
-        review_auto: bool,
+        review: ReviewChoice,
     ) {
         let repo = git::root(&dir).map(|p| p.display().to_string());
         let (rows, cols) = self.pane_grid();
@@ -3839,7 +3855,8 @@ impl App {
             brief: brief.map(|b| b.display().to_string()),
             host: None,
             branch,
-            review_auto,
+            review_auto: review.auto,
+            no_review: !review.on,
         };
         self.call(Request::NewTask(req), move |r| match r {
             Ok(Response::Task(t)) => Some(Reply::Created(t, shell)),

@@ -1047,6 +1047,7 @@ impl App {
             rows: size.0.max(10),
             cols: size.1.max(40),
             review_auto: crate::daemon::review::auto_default(),
+            no_review: false,
             branch: None,
             brief: None,
             host: None,

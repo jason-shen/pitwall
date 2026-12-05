@@ -40,8 +40,9 @@ pub struct Track {
     pub transcript: Option<PathBuf>,
 }
 
-/// On unless turned off in Settings.
-fn enabled() -> bool {
+/// On unless turned off in Settings, which also stops agents already
+/// running from being reviewed.
+pub fn enabled() -> bool {
     pitwall_core::config::app_flag("review_agents").unwrap_or(true)
 }
 
@@ -52,7 +53,11 @@ pub fn auto_default() -> bool {
 }
 
 pub fn after_turn(d: &Arc<Daemon>, t: &Arc<Task>) {
-    if t.host.is_some() || !enabled() || t.review_place().is_none() {
+    if t.host.is_some()
+        || t.no_review.load(std::sync::atomic::Ordering::Relaxed)
+        || !enabled()
+        || t.review_place().is_none()
+    {
         return;
     }
     let turn = {

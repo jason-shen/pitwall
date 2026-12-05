@@ -430,6 +430,7 @@ pub async fn dispatch(cmd: Cmd) -> Result<()> {
                 brief: None,
                 host: None,
                 review_auto: crate::daemon::review::auto_default(),
+                no_review: false,
             };
             let Response::Task(t) = client.call(Request::NewTask(req)).await? else {
                 bail!("unexpected reply")

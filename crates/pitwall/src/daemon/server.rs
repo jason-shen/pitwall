@@ -201,10 +201,12 @@ async fn handle(d: &Arc<Daemon>, conn: &Arc<Conn>, req: Request) -> Result<Respo
             id,
             name,
             review_auto,
+            no_review,
         } => {
             if let Ok(t) = d.task(&id) {
-                t.review_auto
-                    .store(review_auto, std::sync::atomic::Ordering::Relaxed);
+                use std::sync::atomic::Ordering::Relaxed;
+                t.review_auto.store(review_auto, Relaxed);
+                t.no_review.store(no_review, Relaxed);
             }
             d.name_branch(&id, name)?;
             Response::Ok
