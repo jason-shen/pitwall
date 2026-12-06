@@ -25,6 +25,7 @@ It's also a real terminal, drawn on the GPU, so the agents run in their own TUIs
 - **Briefs** linked to the agents building them: the agent ticks off each step as it finishes it, and **Review →** takes you to its diff.
 - **Review built for agents:** every turn's change reviewed against what you asked for and handed back to fix until it passes, diff against the agent's base, line comments sent back to it, discard a hunk, Accept to commit and merge.
 - **Agents that talk to each other** through the `pitwall` command: list, message, wait on and read one another.
+- **A pit wall** (⌘⇧M): every agent in every project on one screen, with what each is doing, what it has changed, who it has talked to and what's waiting on you, answered from its card.
 - **Project memory.** What agents learn about a project is kept between sessions and handed to the next ones: pinned facts and where the branch left off when a session starts, matching notes with each prompt. It learns from finished sessions too, and you review what it keeps.
 - **Projects first.** The sidebar is a tree of your projects, each with its Changes, Files, briefs and terminals.
 - **Remotes.** SSH sessions to your servers as terminal cards: groups, Connect all side by side, typing broadcast to every box, a command run across many, and agents running on a server listed with your own.
@@ -102,6 +103,18 @@ AGENTS lists the agents in every project, one row each, as herdr does: a status 
 An agent you start yourself by typing `claude`, `codex` or another agent CLI into a pitwall terminal gets a worktree too, as one started with **+ Agent** does. Inside a repo it starts in the terminal's own worktree, in the same subfolder you were in; the shell stays where it was. The first time, the window asks what to call the branch (or lets you work in the checkout instead); with no window open it's named after the terminal, like `term-3`. Quit the agent and its changes open for review, with Accept over them; start another in the same terminal before accepting and it carries on in the same worktree. After Accept, pitwall offers to remove the worktree, and the terminal stays open. `PITWALL_NO_WORKTREE=1 claude` runs it in place, and turning off worktrees for new agents in Settings does the same for these. This works by putting small `claude`, `codex`, … scripts first on the terminal's PATH (in `~/.pitwall/shims`); for zsh, bash and fish, pitwall loads your own startup files and then puts them back in front, so a `~/.zshrc` that adds `~/.local/bin` doesn't hide them.
 
 Any terminal running claude, codex, opencode, gemini, agy (Antigravity), hermes, openclaw, aider, goose, amp and other agent CLIs counts as an agent, whether pitwall started it or you typed it. When one is blocked on a numbered prompt, its choices show as buttons under it in the tree, so you can answer without opening it.
+
+### Pit wall
+
+**◉ Pit wall** at the end of the tab strip (⌘⇧M, or "pit wall" in the command bar) swaps the cards for one view of every agent, across every project, the ones typed into a terminal included. Along the top, how many need you, are working, are being reviewed and are done, and how much they've changed between them. Each agent gets a card, the ones that need you first and outlined in amber:
+
+- its name, project, which agent it is and how long it has been going;
+- its state, auto mode, and where its review is (click the review to read it, or to decide on findings);
+- what it's on: the question it's stuck on or the command it wants to run, else its brief and how many steps are ticked, else the title it gave its terminal;
+- the last line on its screen, and how many files and lines it has changed;
+- **Approve** / **Reject** for a command waiting on you (hover for the whole command), or a numbered prompt's choices as buttons. While the pit wall is up, approvals are answered here instead of popping up over it.
+
+Agents that have messaged each other are joined by a line with the count on it, and a message in the last few seconds sends a dot along it. Below the cards, or beside them on a wide window, **Activity** lists what agents did since the window opened, newest first: started, finished a turn, blocked on a question, wanted to run a command, review checking, found things, handed back or passed, messages, quit. Click a card or a name in the feed to open that agent; opening anything, or **Back to the cards**, puts the cards back.
 
 An agent running on a server, in a remote session, is listed too, as `machine · claude` with a **remote** badge. Locally all pitwall can see is `ssh`, so it reads the agent off the session's screen and title the way keel does: the agent's name leading the title (Claude Code's `✳ <topic>` counts), or its name on screen together with its own UI.
 
@@ -265,6 +278,7 @@ Clashes are flagged in Settings, and **⌘⇧/** lists everything as it's set no
 | Command bar: open a file, jump to an agent, start a task | ⌘⇧P or ⌘P | Ctrl+Shift+P |
 | New agent / terminal / project / brief | ⌘⇧N / ⌘⇧T / ⌘⌥N / ⌘⌥B | Ctrl+Shift+N / T, Ctrl+Alt+N / B |
 | Next agent that needs you | ⌘⇧A | Ctrl+Shift+A |
+| Pit wall: every agent at a glance | ⌘⇧M | Ctrl+Shift+M |
 | Approve / reject this agent's pending command | ⌘⇧Y / ⌘⇧R | Ctrl+Shift+Y / R |
 | Brief: finish with AI / hand to agent | ⌘⌥F / ⌘⌥↵ | Ctrl+Alt+F / Enter |
 | Changes / Files / undo history (again to go back) | ⌘⇧G / ⌘⇧O / ⌘⇧U | Ctrl+Shift+G / O / U |

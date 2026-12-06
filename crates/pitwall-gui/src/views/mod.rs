@@ -17,6 +17,7 @@ mod hosts;
 mod keys;
 mod memory;
 mod messages;
+mod pitwall;
 mod tiller;
 mod tour;
 
@@ -58,6 +59,8 @@ pub(crate) enum Action {
     SendMessage(String, String),
     /// A card's review chip was clicked.
     ShowReview(String),
+    /// Show the pit wall, or go back to the cards.
+    PitWall(bool),
     ForgetMemory(i64),
     OpenTerm(String),
     OpenFile(String, Option<usize>),
@@ -461,6 +464,9 @@ fn shortcuts(ctx: &egui::Context, app: &mut App, acts: &mut Vec<Action>) {
     }
     if k("toggle_sidebar") {
         acts.push(Action::ToggleSidebar);
+    }
+    if k("pit_wall") {
+        acts.push(Action::PitWall(!app.pit_wall));
     }
     if k("show_changes") {
         app.toggle_child(Child::Changes);
@@ -1475,6 +1481,34 @@ fn tab_strip(ui: &mut Ui, app: &App, strip: Rect, acts: &mut Vec<Action>) {
         app.project.as_deref(),
         Some(crate::remote::SSH_PROJECT | crate::tiller::TILLER_PROJECT)
     );
+    let wall = tr("◉ Pit wall");
+    let w = ui
+        .painter()
+        .layout_no_wrap(wall.to_string(), FontId::proportional(12.5), TEXT)
+        .size()
+        .x
+        + ui.spacing().button_padding.x * 2.0
+        + 4.0;
+    let r = Rect::from_min_max(
+        pos2(right - w, strip.center().y - 12.0),
+        pos2(right, strip.center().y + 12.0),
+    );
+    right = r.left() - 4.0;
+    let b = ui.put(
+        r,
+        egui::Button::selectable(app.pit_wall, RichText::new(wall).size(12.5))
+            .wrap_mode(egui::TextWrapMode::Extend),
+    );
+    if b
+        .on_hover_text(format!(
+            "{}   {}",
+            tr("Every agent in every project at a glance"),
+            crate::keys::hint("pit_wall")
+        ))
+        .clicked()
+    {
+        acts.push(Action::PitWall(!app.pit_wall));
+    }
     for (label, child, key) in if ssh { vec![] } else { vec![
         (tr("▤ Files").to_string(), Child::Files, "show_files"),
         (changes, Child::Changes, "show_changes"),
@@ -2508,6 +2542,11 @@ fn stage(ui: &mut Ui, app: &mut App, accent: Color32, acts: &mut Vec<Action>) {
     tab_strip(ui, app, strip, acts);
     tour::mark(ui.ctx(), tour::Spot::Strip, strip);
     tour::mark(ui.ctx(), tour::Spot::Stage, rect);
+    if app.pit_wall {
+        let mut c = ui.new_child(egui::UiBuilder::new().id_salt("pit-wall").max_rect(rect));
+        pitwall::draw(&mut c, app, rect, acts);
+        return;
+    }
     if app.cards.is_empty() {
         let mut c = ui.new_child(egui::UiBuilder::new().id_salt("welcome").max_rect(rect));
         welcome(&mut c, app, acts);
@@ -3666,7 +3705,10 @@ fn file_editor(
 
 /// The toast, bottom right. Approvals have their own panel in the middle.
 fn overlays(ctx: &egui::Context, app: &mut App, acts: &mut Vec<Action>) {
-    approval_panel(ctx, app, acts);
+    // The pit wall answers them on the agent's card.
+    if !app.pit_wall {
+        approval_panel(ctx, app, acts);
+    }
     let Some((m, _, err)) = &app.notice else {
         return;
     };
@@ -5409,8 +5451,11 @@ fn bar_options(app: &App, bar: &CmdBar) -> Vec<BarOpt> {
             });
         }
     }
-    let cmds: [(&str, &str, BarFn); 12] = [
+    let cmds: [(&str, &str, BarFn); 13] = [
         (tr("New agent"), "✦", |_, a| a.push(Action::NewAgent)),
+        (tr("Pit wall: every agent at a glance"), "◉", |app, a| {
+            a.push(Action::PitWall(!app.pit_wall))
+        }),
         (tr("New terminal"), "❯", |app, a| {
             a.push(new_terminal_action(app))
         }),
@@ -6309,6 +6354,19 @@ fn rel_from_repo(app: &App, f: &str) -> String {
 }
 
 pub(crate) fn apply(app: &mut App, a: Action) {
+    // Anything that puts something on the stage leaves the pit wall for it.
+    if matches!(
+        a,
+        Action::Split
+            | Action::NewShell
+            | Action::NewShellIn(_)
+            | Action::SetProject(_)
+            | Action::Show(_)
+            | Action::ShowMain(_)
+            | Action::ToggleChild(_)
+    ) {
+        app.pit_wall = false;
+    }
     match a {
         Action::Remember {
             root,
@@ -6319,6 +6377,7 @@ pub(crate) fn apply(app: &mut App, a: Action) {
         Action::EditMemory(id, e) => app.edit_memory(id, e),
         Action::SendMessage(to, text) => app.send_message(to, text),
         Action::ShowReview(id) => app.show_review(&id),
+        Action::PitWall(on) => app.pit_wall = on,
         Action::ForgetMemory(id) => app.forget_memory(id),
         Action::OpenTerm(id) => app.open_item(&id),
         Action::OpenFile(f, line) => {

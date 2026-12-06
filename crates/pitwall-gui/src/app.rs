@@ -1,6 +1,6 @@
 //! Application state and actions. Drawing lives in `views.rs`.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -408,6 +408,29 @@ pub struct MemList {
 /// How many messages between agents the window holds on to.
 const MESSAGES_KEPT: usize = 500;
 
+/// How many things agents did the pit wall's feed holds on to.
+const ACTIVITY_KEPT: usize = 200;
+
+/// Something an agent did, for the pit wall's feed. Only what this window
+/// saw happen: the feed starts empty each time it opens.
+pub struct Activity {
+    pub at: i64,
+    /// The agent, to open it from the feed; None when it was you.
+    pub id: Option<String>,
+    /// Its name then, since it may be gone by the time the row is read.
+    pub who: String,
+    pub text: String,
+    pub tone: Tone,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Tone {
+    Plain,
+    Good,
+    Warn,
+    Bad,
+}
+
 /// What's typed in the Messages view.
 #[derive(Default)]
 pub struct MsgUi {
@@ -693,6 +716,10 @@ pub struct App {
     pub messages: Option<Vec<AgentMessage>>,
     /// Reviews waiting on you, the first shown.
     pub review_asks: Vec<ReviewAsk>,
+    /// The pit wall shows in place of the cards.
+    pub pit_wall: bool,
+    /// What agents did, newest last.
+    pub activity: VecDeque<Activity>,
     pub msg_ui: MsgUi,
     pub ask_branch: Option<AskBranch>,
     /// When you last typed; a dialog doesn't open under your fingers.
@@ -903,6 +930,8 @@ impl App {
             mem_ui: MemUi::default(),
             messages: None,
             review_asks: vec![],
+            pit_wall: false,
+            activity: VecDeque::new(),
             msg_ui: MsgUi::default(),
             ask_branch: None,
             last_typed: Instant::now(),
@@ -1151,6 +1180,7 @@ impl App {
     /// Switch the focused card to `c` on the same task, or back to the
     /// terminal if it's already showing.
     pub fn toggle_child(&mut self, c: Child) {
+        self.pit_wall = false;
         let Some(t) = self.target().cloned() else {
             return;
         };
@@ -1179,6 +1209,7 @@ impl App {
 
     /// Show a task's terminal, switching project if it lives in another.
     pub fn open_item(&mut self, id: &str) {
+        self.pit_wall = false;
         if let Some(p) = self.tasks.get(id).map(|t| self.project_of(t)) {
             if self.project.as_deref() != Some(p.as_str()) {
                 self.project = Some(p);
@@ -1948,6 +1979,77 @@ impl App {
         }
     }
 
+    /// Adds to the pit wall's feed what changed about an agent: started,
+    /// finished a turn, blocked, quit, and where its review is at.
+    fn track_activity(&mut self, old: Option<&TaskInfo>, t: &TaskInfo) {
+        if crate::editors::is_editor_task(&t.id) {
+            return;
+        }
+        let was = old.filter(|o| is_agent(o));
+        let Some(kind) = agent_kind(t).map(str::to_string) else {
+            if was.is_some() {
+                self.log_activity_for(t, tr("quit").into(), Tone::Plain);
+            }
+            return;
+        };
+        let Some(o) = was else {
+            self.log_activity_for(t, trf!("started {agent}", agent = kind), Tone::Plain);
+            return;
+        };
+        match &t.status {
+            // Everything stops while the daemon restarts; that's no news.
+            TaskStatus::Exited { .. }
+                if !matches!(o.status, TaskStatus::Exited { .. }) && self.reconnecting.is_none() =>
+            {
+                self.log_activity_for(t, tr("exited").into(), Tone::Bad);
+            }
+            TaskStatus::Waiting { reason } if !matches!(o.status, TaskStatus::Waiting { .. }) => {
+                self.log_activity_for(t, reason.clone(), Tone::Warn);
+            }
+            _ => {}
+        }
+        if t.turn_done && !o.turn_done {
+            self.log_activity_for(t, tr("finished its turn").into(), Tone::Good);
+        }
+        let before = o.review.as_ref().map(|r| (r.state, r.round));
+        if let Some(r) = t.review.as_ref().filter(|r| Some((r.state, r.round)) != before) {
+            let (text, tone) = match r.state {
+                ReviewState::Reviewing => (tr("the reviewer is checking its work").to_string(), Tone::Plain),
+                ReviewState::Findings => (trf!("review {n} found things to fix", n = r.round), Tone::Warn),
+                ReviewState::HandedBack => (trf!("fixing what review {n} found", n = r.round), Tone::Plain),
+                ReviewState::Passed => (tr("its work passed review").to_string(), Tone::Good),
+                ReviewState::Failed => (tr("the review didn't run").to_string(), Tone::Bad),
+                ReviewState::Dismissed => return,
+            };
+            self.log_activity_for(t, text, tone);
+        }
+    }
+
+    fn log_activity(&mut self, id: &str, text: String, tone: Tone) {
+        match self.tasks.get(id).cloned() {
+            Some(t) => self.log_activity_for(&t, text, tone),
+            None => self.push_activity(Some(id.to_string()), id.to_string(), text, tone),
+        }
+    }
+
+    fn log_activity_for(&mut self, t: &TaskInfo, text: String, tone: Tone) {
+        let who = self.label(t);
+        self.push_activity(Some(t.id.clone()), who, text, tone);
+    }
+
+    pub(crate) fn push_activity(&mut self, id: Option<String>, who: String, text: String, tone: Tone) {
+        self.activity.push_back(Activity {
+            at: pitwall_core::now_unix(),
+            id,
+            who,
+            text,
+            tone,
+        });
+        while self.activity.len() > ACTIVITY_KEPT {
+            self.activity.pop_front();
+        }
+    }
+
     /// What a new agent starts with, from Settings.
     pub fn review_choice(&self) -> ReviewChoice {
         ReviewChoice {
@@ -2555,6 +2657,8 @@ impl App {
             Push::TaskUpdated(t) => {
                 let before = self.tasks.get(&t.id).and_then(|o| o.review.clone());
                 self.review_changed(before.as_ref(), &t);
+                let old = self.tasks.get(&t.id).cloned();
+                self.track_activity(old.as_ref(), &t);
                 if crate::editors::is_editor_task(&t.id)
                     && matches!(t.status, TaskStatus::Exited { .. })
                 {
@@ -2660,6 +2764,11 @@ impl App {
                         ));
                 }
                 self.chime();
+                if let ApprovalSource::Task { task_id, .. } = &a.source {
+                    let line = a.command.lines().next().unwrap_or_default().trim();
+                    let text = trf!("wants to run: {command}", command = line);
+                    self.log_activity(task_id, text, Tone::Warn);
+                }
                 self.approvals.insert(a.id, a);
             }
             Push::ApprovalResolved { id, .. } => {
@@ -2686,6 +2795,12 @@ impl App {
                     format!("{} → {to}: {short}", from.as_deref().unwrap_or(tr("you"))),
                     false,
                 );
+                let to_name = self.tasks.get(&to).map(|t| self.label(t)).unwrap_or(to.clone());
+                let line = format!("→ {to_name}: {}", text.lines().next().unwrap_or_default());
+                match &from {
+                    Some(f) => self.log_activity(f, line, Tone::Plain),
+                    None => self.push_activity(None, tr("you").into(), line, Tone::Plain),
+                }
                 if let Some(list) = &mut self.messages {
                     list.push(AgentMessage {
                         at_unix: if at_unix > 0 { at_unix } else { pitwall_core::now_unix() },
@@ -3952,6 +4067,7 @@ impl App {
 
     /// Open `path` under `item` in whichever editor the settings pick.
     pub fn open_path(&mut self, item: String, path: PathBuf, line: Option<usize>) {
+        self.pit_wall = false;
         let rel = path
             .file_name()
             .map(|s| s.to_string_lossy().to_string())

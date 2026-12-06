@@ -1,5 +1,5 @@
 //! Debug builds only: `PITWALL_SHOT=/tmp/shot` steps through the screens listed in
-//! `PITWALL_SHOT_STEPS` (empty, terminal, changes, files, memory, messages, open:<id>, reviewask:<id>, askbranch:<dir>, file:<path>, bar[:query], settings, newagent, approval, toast, join:<pane>:<tab>, separate:<pane>, connect:<hosts>, fleet:<hosts>:<command>, addremote:<addr>[:<name>], saveremote, group:<name>, move:<remote>:<group>, remove:<remote>, projects, remotes, keystab, tillertab, tillerform, tillerlocal:<helper>, tilleropen:<session>, termfile:<path>, closefile, welcome, tour:<n>, lang:<code>, keypw:<pw>, addkey:<name>:<service>:<secret>, reveal:<pw>, startreview, auto, drop:<path>, split, select, size:WxH), saves a BMP of the
+//! `PITWALL_SHOT_STEPS` (empty, terminal, changes, files, memory, messages, open:<id>, reviewask:<id>, askbranch:<dir>, file:<path>, bar[:query], settings, newagent, approval, toast, join:<pane>:<tab>, separate:<pane>, connect:<hosts>, fleet:<hosts>:<command>, addremote:<addr>[:<name>], saveremote, group:<name>, move:<remote>:<group>, remove:<remote>, projects, remotes, keystab, tillertab, tillerform, tillerlocal:<helper>, tilleropen:<session>, termfile:<path>, closefile, welcome, tour:<n>, lang:<code>, keypw:<pw>, addkey:<name>:<service>:<secret>, reveal:<pw>, startreview, auto, drop:<path>, split, select, size:WxH, pitwall), saves a BMP of the
 //! window after each, then quits. Lets UI changes be checked without screen
 //! recording permission.
 
@@ -22,6 +22,9 @@ pub struct DevShot {
     waiting: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Whether a terminal was started for the steps to work in.
     primed: bool,
+    /// The pit wall's made-up fleet is showing. The real diffstats poll
+    /// would wipe its numbers, so they go back in every frame.
+    fleet: bool,
 }
 
 impl DevShot {
@@ -39,6 +42,7 @@ impl DevShot {
             at: Instant::now() + Duration::from_secs(4),
             waiting: None,
             primed: false,
+            fleet: false,
             key: None,
             typed: None,
             dropped: None,
@@ -47,6 +51,9 @@ impl DevShot {
 
     pub fn tick(&mut self, ctx: &egui::Context, app: &mut App) {
         ctx.request_repaint_after(Duration::from_millis(100));
+        if self.fleet {
+            fake_stats(app);
+        }
         if let Some(done) = &self.waiting {
             if !done.load(std::sync::atomic::Ordering::Relaxed) {
                 return;
@@ -313,6 +320,10 @@ impl DevShot {
                     })
                 }
                 _ => match step.as_str() {
+                    "pitwall" => {
+                        fake_fleet(app);
+                        self.fleet = true;
+                    }
                     "welcome" => app.onboard = Some(crate::views::Onboard::Language),
                     "closefile" => {
                         if let Some(crate::app::Target {
@@ -489,6 +500,104 @@ impl egui::DroppedFile for Dropped {
 
     fn bytes(&self) -> Result<Vec<u8>, String> {
         std::fs::read(&self.0).map_err(|e| e.to_string())
+    }
+}
+
+/// A made-up fleet for the pit wall: agents in every state across two
+/// projects, talking to each other, with things changed and a command to
+/// approve. Applied every frame of the step, so it only adds to the feed once.
+fn fake_fleet(app: &mut App) {
+    use pitwall_core::proto::{
+        AgentMessage, Approval, ApprovalSource, ReviewInfo, ReviewState, TaskStatus, Tier,
+    };
+    let Some(base) = app.tasks.values().next().cloned() else {
+        return;
+    };
+    let now = pitwall_core::now_unix();
+    let dir = base.cwd.clone();
+    let other = format!("{}/../inkterm", dir);
+    let fleet = [
+        ("fix-resume", "claude", &dir, TaskStatus::Running, Some("Offer agy back after a restart"), 12, "Editing crates/pitwall/src/daemon/task.rs", None),
+        ("review-loop", "codex", &dir, TaskStatus::Idle, Some("Review every agent's work"), 31, "› Wrote review-2.md", Some((ReviewState::Findings, 2))),
+        ("docs-site", "agy", &dir, TaskStatus::Running, Some("Website copy for the pit wall"), 7, "Reading website/index.html", Some((ReviewState::Reviewing, 1))),
+        ("export-pdf", "claude", &other, TaskStatus::Waiting { reason: "Do you want to make this edit to export.rs?".into() }, Some("Export notes to PDF"), 18, "❯ 1. Yes  2. Yes, and don't ask again  3. No", None),
+        ("search-index", "gemini", &other, TaskStatus::Idle, Some("Faster full-text search"), 44, "Done. All 212 tests pass.", Some((ReviewState::Passed, 1))),
+        ("deploy", "codex", &other, TaskStatus::Running, Some("Release script for the Linux box"), 5, "Running cargo zigbuild --release", None),
+    ];
+    for (i, (name, kind, cwd, status, title, mins, preview, review)) in fleet.into_iter().enumerate() {
+        let mut t = base.clone();
+        t.id = format!("{kind}-{}", i + 1);
+        t.name = name.into();
+        t.agent = kind.into();
+        t.cwd = cwd.clone();
+        t.worktree = Some(cwd.clone());
+        t.branch = Some(format!("pitwall/{name}"));
+        t.attention = matches!(status, TaskStatus::Waiting { .. }) || matches!(status, TaskStatus::Idle);
+        t.turn_done = matches!(status, TaskStatus::Idle);
+        t.status = status;
+        t.title = title.map(str::to_string);
+        t.created_unix = now - mins * 60;
+        t.last_activity_unix = now;
+        t.preview = preview.into();
+        t.pending_approvals = u32::from(name == "deploy");
+        t.choices = if name == "export-pdf" {
+            vec![("1".into(), "Yes".into()), ("2".into(), "Yes, and don't ask again".into()), ("3".into(), "No".into())]
+        } else {
+            vec![]
+        };
+        t.auto = name == "fix-resume";
+        t.review = review.map(|(state, round)| ReviewInfo { state, round, auto: false, path: None, note: None });
+        app.tasks.insert(t.id.clone(), t);
+    }
+    fake_stats(app);
+    app.approvals.insert(
+        9002,
+        Approval {
+            id: 9002,
+            source: ApprovalSource::Task { task_id: "codex-6".into(), tool: "Bash".into() },
+            command: "rsync -az dist/ deploy@box:/opt/inkterm/".into(),
+            tier: Tier::Mutating,
+            reason: "writes to another machine".into(),
+            created_unix: now,
+        },
+    );
+    let msg = |from: &str, to: &str, ago: i64, text: &str| AgentMessage {
+        at_unix: now - ago,
+        from: Some(from.into()),
+        to: to.into(),
+        text: text.into(),
+        from_dir: None,
+        to_dir: None,
+    };
+    app.messages = Some(vec![
+        msg("claude-1", "codex-2", 600, "Does the review need the transcript path?"),
+        msg("codex-2", "claude-1", 540, "Yes, take it from the Stop hook payload."),
+        msg("agy-3", "claude-1", 5, "Which shortcut opens the pit wall?"),
+        msg("claude-5", "codex-6", 300, "Index is built, ship it."),
+    ]);
+    if app.activity.is_empty() {
+        use crate::app::Tone;
+        for (id, who, text, tone) in [
+            ("codex-6", "deploy", "started codex", Tone::Plain),
+            ("claude-5", "search-index", "its work passed review", Tone::Good),
+            ("claude-5", "search-index", "→ deploy: Index is built, ship it.", Tone::Plain),
+            ("codex-2", "review-loop", "finished its turn", Tone::Good),
+            ("codex-2", "review-loop", "review 2 found things to fix", Tone::Warn),
+            ("claude-4", "export-pdf", "Do you want to make this edit to export.rs?", Tone::Warn),
+            ("agy-3", "docs-site", "the reviewer is checking its work", Tone::Plain),
+            ("codex-6", "deploy", "wants to run: rsync -az dist/ deploy@box:/opt/inkterm/", Tone::Warn),
+        ] {
+            app.push_activity(Some(id.into()), who.into(), text.into(), tone);
+        }
+    }
+    app.pit_wall = true;
+}
+
+fn fake_stats(app: &mut App) {
+    let stats = [(6, 142, 38), (4, 410, 12), (2, 36, 9), (3, 88, 20), (9, 512, 140), (1, 14, 2)];
+    let kinds = ["claude", "codex", "agy", "claude", "gemini", "codex"];
+    for (i, (kind, s)) in kinds.iter().zip(stats).enumerate() {
+        app.diffstats.insert(format!("{kind}-{}", i + 1), s);
     }
 }
 
