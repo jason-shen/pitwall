@@ -43,6 +43,10 @@ impl Seen {
     /// The printed ports something is listening on now. Each is checked at
     /// most every few seconds.
     pub fn live(&mut self) -> Vec<u16> {
+        self.live_by(listening)
+    }
+
+    fn live_by(&mut self, listening: impl Fn(u16) -> bool) -> Vec<u16> {
         for (port, checked, up) in &mut self.ports {
             if checked.is_none_or(|c| c.elapsed() >= RECHECK) {
                 *up = listening(*port);
@@ -112,15 +116,30 @@ mod tests {
         assert_eq!(s.ports.len(), 1);
     }
 
+    // Whether a closed port is free can't be tested for real: once the
+    // listener is dropped, anything else on the machine may be listening on
+    // that port number over IPv6, and `listening` counts that.
     #[test]
     fn only_listening_ports_are_live() {
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = l.local_addr().unwrap().port();
         let mut s = Seen::default();
-        s.feed(format!("http://localhost:{port}/").as_bytes());
-        assert_eq!(s.live(), vec![port]);
-        drop(l);
-        s.ports[0].1 = None;
-        assert!(s.live().is_empty());
+        s.feed(b"http://localhost:5173/ and http://localhost:8080/");
+        let up = std::cell::Cell::new(true);
+        assert_eq!(s.live_by(|_| up.get()), vec![5173, 8080]);
+        up.set(false);
+        // Not checked again until RECHECK has passed.
+        assert_eq!(s.live_by(|_| up.get()), vec![5173, 8080]);
+        for p in &mut s.ports {
+            p.1 = None;
+        }
+        assert!(s.live_by(|_| up.get()).is_empty());
+        assert!(s.live_by(|p| p == 8080).is_empty(), "checked again too soon");
+        s.ports[1].1 = None;
+        assert_eq!(s.live_by(|p| p == 8080), vec![8080]);
+    }
+
+    #[test]
+    fn a_port_with_a_listener_is_listening() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        assert!(listening(l.local_addr().unwrap().port()));
     }
 }
