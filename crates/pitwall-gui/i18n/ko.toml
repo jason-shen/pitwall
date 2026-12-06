@@ -670,7 +670,7 @@
 "No agent is running in this project to write to." = "이 프로젝트에는 메시지를 보낼 실행 중인 에이전트가 없습니다."
 "Open {url} in your browser" = "브라우저에서 {url} 열기"
 "Review each agent's work when it finishes a turn" = "에이전트가 턴을 마칠 때마다 작업을 리뷰"
-"For agents on their own worktree. The reviewer checks the change against what you asked for; Claude or Codex runs it. New agents start with it on and you can untick it for one; off here, nothing is reviewed." = "자체 워크트리가 있는 에이전트에 적용됩니다. 리뷰어가 요청한 내용과 변경 사항을 비교해 확인하며, Claude 또는 Codex가 실행합니다. 새 에이전트는 켜진 상태로 시작하며 하나씩 끌 수 있습니다. 여기서 끄면 아무것도 리뷰하지 않습니다."
+"For agents on their own worktree. The reviewer checks the change against what you asked for; Claude, Codex or agy runs it. New agents start with it on and you can untick it for one; off here, nothing is reviewed." = "자체 워크트리가 있는 에이전트에 적용됩니다. 리뷰어가 요청한 내용과 변경 사항을 비교해 확인하며, Claude, Codex 또는 agy가 실행합니다. 새 에이전트는 켜진 상태로 시작하며 하나씩 끌 수 있습니다. 여기서 끄면 아무것도 리뷰하지 않습니다."
 "Hand findings back to the agent without asking" = "묻지 않고 발견 사항을 에이전트에게 돌려주기"
 "Off: you see what the reviewer found and choose whether the agent fixes it. New agents start with this; each can be changed." = "끄면: 리뷰어가 찾은 내용을 보고 에이전트가 고칠지 직접 정합니다. 새 에이전트는 이 설정으로 시작하며 각각 바꿀 수 있습니다."
 "Fix what the reviewer finds without asking me" = "리뷰어가 찾은 문제는 묻지 않고 고치기"

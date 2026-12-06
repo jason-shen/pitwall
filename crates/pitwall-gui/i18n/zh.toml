@@ -670,7 +670,7 @@
 "No agent is running in this project to write to." = "这个项目里没有正在运行、可以发消息的智能体。"
 "Open {url} in your browser" = "在浏览器中打开 {url}"
 "Review each agent's work when it finishes a turn" = "智能体每完成一轮就审查它的工作"
-"For agents on their own worktree. The reviewer checks the change against what you asked for; Claude or Codex runs it. New agents start with it on and you can untick it for one; off here, nothing is reviewed." = "适用于有自己工作树的智能体。审查者会对照你提出的要求检查改动；由 Claude 或 Codex 运行。新智能体默认开启，你可以为单个智能体取消勾选；在这里关闭则不审查任何工作。"
+"For agents on their own worktree. The reviewer checks the change against what you asked for; Claude, Codex or agy runs it. New agents start with it on and you can untick it for one; off here, nothing is reviewed." = "适用于有自己工作树的智能体。审查者会对照你提出的要求检查改动；由 Claude、Codex 或 agy 运行。新智能体默认开启，你可以为单个智能体取消勾选；在这里关闭则不审查任何工作。"
 "Hand findings back to the agent without asking" = "不询问，直接把发现的问题交回给智能体"
 "Off: you see what the reviewer found and choose whether the agent fixes it. New agents start with this; each can be changed." = "关闭时：你会看到审查者发现的问题，并决定是否让智能体修复。新智能体使用此设置；每个都可以单独更改。"
 "Fix what the reviewer finds without asking me" = "审查者发现的问题直接修复，不用问我"

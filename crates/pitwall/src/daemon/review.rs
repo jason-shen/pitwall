@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
+use pitwall_core::config::AgentConfig;
 use pitwall_core::proto::{ReviewInfo, ReviewState, TaskStatus};
 use pitwall_core::review;
 use tokio::io::AsyncWriteExt;
@@ -130,7 +131,7 @@ async fn run(d: &Arc<Daemon>, t: &Arc<Task>, turn: u64) -> Result<()> {
     });
 
     let prompt = prompt(&objective(t), last_said(t).as_deref(), &diff, &stat);
-    let reply = ask(d, &cwd, &prompt).await?;
+    let (reply, stood_in) = ask(d, &cwd, &prompt).await?;
     let (pass, text) = review::verdict(&reply);
     let path = tokio::task::spawn_blocking(move || -> Result<PathBuf> {
         review::ignore_folder(&project)?;
@@ -151,6 +152,7 @@ async fn run(d: &Arc<Daemon>, t: &Arc<Task>, turn: u64) -> Result<()> {
             r.state = ReviewState::Passed;
             r.round = 0;
             r.path = Some(shown.clone());
+            r.note = stood_in;
         });
         return Ok(());
     }
@@ -160,6 +162,7 @@ async fn run(d: &Arc<Daemon>, t: &Arc<Task>, turn: u64) -> Result<()> {
         r.round = round;
         r.path = Some(shown.clone());
         r.state = ReviewState::Findings;
+        r.note = stood_in;
         if auto && round > AUTO_ROUNDS {
             r.note = Some(format!(
                 "{AUTO_ROUNDS} reviews in a row found something; have a look yourself"
@@ -355,94 +358,168 @@ fn prompt(asked: &str, said: Option<&str>, diff: &str, stat: &str) -> String {
     )
 }
 
-/// Run the reviewer headless in the agent's worktree and return its reply.
-/// Read-only either way: Claude gets only its reading tools, Codex a
-/// read-only sandbox.
-async fn ask(d: &Daemon, cwd: &Path, prompt: &str) -> Result<String> {
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Kind {
+    Claude,
+    Codex,
+    Agy,
+}
+
+fn kind_of(command: &str) -> Option<Kind> {
+    match Path::new(command).file_name()?.to_str()? {
+        "claude" => Some(Kind::Claude),
+        "codex" => Some(Kind::Codex),
+        "agy" => Some(Kind::Agy),
+        _ => None,
+    }
+}
+
+/// The agent that reviews: the Reviewer from Settings when pitwall can run
+/// it headless, else Claude or Codex, whichever is installed, with a note
+/// saying it stood in. Failing every turn over the choice would be worse.
+fn reviewer(d: &Daemon) -> Result<(String, AgentConfig, Kind, Option<String>)> {
+    let chosen = pitwall_core::config::app_str("reviewer_agent").unwrap_or_else(|| "claude".into());
+    let config = |name: &str| {
+        d.cfg
+            .agents
+            .get(name)
+            .cloned()
+            .or_else(|| pitwall_core::config::installed_agent(name))
+    };
+    let installed = |a: &AgentConfig| {
+        Path::new(&a.command).is_absolute() || pitwall_core::shellenv::find(&a.command).is_some()
+    };
+    if let Some(a) = config(&chosen) {
+        if let Some(k) = kind_of(&a.command) {
+            return Ok((chosen, a, k, None));
+        }
+    }
+    for name in ["claude", "codex"] {
+        if let Some(a) = config(name).filter(installed) {
+            if let Some(k) = kind_of(&a.command) {
+                let note = format!(
+                    "{chosen} can't review without a window, so {name} reviewed instead; \
+                     pick claude, codex or agy as the Reviewer in Settings"
+                );
+                return Ok((name.to_string(), a, k, Some(note)));
+            }
+        }
+    }
+    bail!(
+        "the reviewer runs {chosen}, and pitwall can only review with claude, codex or agy; \
+         pick one of those as the Reviewer in Settings"
+    )
+}
+
+/// Run the reviewer headless in the agent's worktree and return its reply,
+/// and a note when another agent stood in for the one you picked. All of
+/// them read only: Claude gets just its reading tools, Codex a read-only
+/// sandbox, agy its plan mode.
+async fn ask(d: &Daemon, cwd: &Path, prompt: &str) -> Result<(String, Option<String>)> {
     static ONE_AT_A_TIME: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let _turn = ONE_AT_A_TIME.acquire().await?;
-    let name = pitwall_core::config::app_str("reviewer_agent").unwrap_or_else(|| "claude".into());
-    let agent = d
-        .cfg
-        .agents
-        .get(&name)
-        .cloned()
-        .or_else(|| pitwall_core::config::installed_agent(&name))
-        .ok_or_else(|| anyhow!("the reviewer runs {name}, which isn't in [agents]"))?;
+    let (name, agent, kind, note) = reviewer(d)?;
     let program = super::task::resolve_command(&agent.command);
-    let kind = Path::new(&program)
-        .file_name()
-        .map(|f| f.to_string_lossy().to_string())
-        .unwrap_or_default();
     let last = std::env::temp_dir().join(format!(
         "pitwall-review-{}-{}.md",
         std::process::id(),
         pitwall_core::now_unix()
     ));
     let mut cmd = tokio::process::Command::new(&program);
-    match kind.as_str() {
-        "codex" => {
+    let mut stdin = Some(prompt.to_string());
+    match kind {
+        Kind::Codex => {
             cmd.args(["exec", "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check"])
                 .arg("--output-last-message")
                 .arg(&last)
                 .arg("-");
         }
-        "claude" => {
+        Kind::Claude => {
             cmd.args(["-p", "--output-format", "json", "--tools", "Read,Grep,Glob"])
                 .arg("--strict-mcp-config");
         }
-        _ => bail!(
-            "the reviewer runs {name}, and pitwall can only run claude or codex headless to \
-             review; pick one of those as the Reviewer in Settings"
-        ),
+        // -p takes the prompt itself; it doesn't read stdin. In print mode
+        // it can't ask to run a command and gives up with no output if it
+        // tries, so it's told to stay with its file tools.
+        Kind::Agy => {
+            stdin = None;
+            cmd.args(["--mode", "plan", "--output-format", "text", "-p"]).arg(format!(
+                "{prompt}\n\nDon't run shell commands: you can't be given permission here. \
+                 Read and search files with your file tools."
+            ));
+        }
     }
     cmd.envs(&agent.env)
         .env("PITWALL_MEMORY_OFF", "1")
         .env_remove("PITWALL_TASK_ID")
         .current_dir(cwd)
-        .stdin(std::process::Stdio::piped())
+        .stdin(if stdin.is_some() {
+            std::process::Stdio::piped()
+        } else {
+            std::process::Stdio::null()
+        })
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
     let mut child = cmd.spawn().with_context(|| format!("start {program}"))?;
-    let mut stdin = child.stdin.take().expect("piped");
-    let text = prompt.to_string();
-    tokio::spawn(async move {
-        let _ = stdin.write_all(text.as_bytes()).await;
-        let _ = stdin.shutdown().await;
-    });
+    if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        tokio::spawn(async move {
+            let _ = pipe.write_all(text.as_bytes()).await;
+            let _ = pipe.shutdown().await;
+        });
+    }
     let out = tokio::time::timeout(Duration::from_secs(20 * 60), child.wait_with_output())
         .await
         .map_err(|_| anyhow!("{name} took more than 20 minutes to review"))??;
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let why = err
-            .lines()
-            .chain(stdout.lines())
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    let last_line = |t: &str| {
+        t.lines()
             .rfind(|l| !l.trim().is_empty())
             .unwrap_or("no output")
-            .to_string();
+            .to_string()
+    };
+    if !out.status.success() {
         let _ = std::fs::remove_file(&last);
-        bail!("{name} failed: {why}");
+        let why = if stderr.trim().is_empty() { &stdout } else { &stderr };
+        bail!("{name} failed: {}", last_line(why));
     }
-    if kind == "codex" {
-        let reply = std::fs::read_to_string(&last).unwrap_or(stdout);
-        let _ = std::fs::remove_file(&last);
-        return Ok(reply);
+    let reply = match kind {
+        Kind::Codex => {
+            let reply = std::fs::read_to_string(&last).unwrap_or(stdout);
+            let _ = std::fs::remove_file(&last);
+            reply
+        }
+        Kind::Claude => {
+            let v: serde_json::Value = serde_json::from_str(stdout.trim())
+                .with_context(|| format!("unexpected output from {name}"))?;
+            let result = v["result"].as_str().unwrap_or_default().to_string();
+            if v["is_error"] == true {
+                bail!("{name}: {result}");
+            }
+            result
+        }
+        Kind::Agy => stdout,
+    };
+    // agy exits 0 with nothing on stdout when it gives up, and says why
+    // on stderr.
+    if reply.trim().is_empty() {
+        bail!("{name} wrote no review: {}", last_line(&stderr));
     }
-    let v: serde_json::Value = serde_json::from_str(stdout.trim())
-        .with_context(|| format!("unexpected output from {name}"))?;
-    let result = v["result"].as_str().unwrap_or_default().to_string();
-    if v["is_error"] == true {
-        bail!("{name}: {result}");
-    }
-    Ok(result)
+    Ok((reply, note))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reviewers_are_known_by_their_program() {
+        assert_eq!(kind_of("claude"), Some(Kind::Claude));
+        assert_eq!(kind_of("/opt/homebrew/bin/codex"), Some(Kind::Codex));
+        assert_eq!(kind_of("/Users/me/.local/bin/agy"), Some(Kind::Agy));
+        assert_eq!(kind_of("gemini"), None);
+    }
 
     #[test]
     fn the_first_request_and_the_latest_are_kept() {

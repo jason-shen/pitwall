@@ -5894,7 +5894,7 @@ fn settings_window(ctx: &egui::Context, app: &mut App) {
                 });
                 ui.checkbox(&mut s.review_agents, tr("Review each agent's work when it finishes a turn"))
                     .on_hover_text(tr(
-                        "For agents on their own worktree. The reviewer checks the change against what you asked for; Claude or Codex runs it. New agents start with it on and you can untick it for one; off here, nothing is reviewed.",
+                        "For agents on their own worktree. The reviewer checks the change against what you asked for; Claude, Codex or agy runs it. New agents start with it on and you can untick it for one; off here, nothing is reviewed.",
                     ));
                 ui.add_enabled(
                     s.review_agents,

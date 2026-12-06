@@ -670,7 +670,7 @@
 "No agent is running in this project to write to." = "No hay ningún agente en marcha en este proyecto al que escribir."
 "Open {url} in your browser" = "Abrir {url} en el navegador"
 "Review each agent's work when it finishes a turn" = "Revisar el trabajo de cada agente cuando termina un turno"
-"For agents on their own worktree. The reviewer checks the change against what you asked for; Claude or Codex runs it. New agents start with it on and you can untick it for one; off here, nothing is reviewed." = "Para agentes con su propio worktree. El revisor compara el cambio con lo que pediste; lo ejecuta Claude o Codex. Los agentes nuevos empiezan con ella activada y puedes desmarcarla para uno; desactivada aquí, no se revisa nada."
+"For agents on their own worktree. The reviewer checks the change against what you asked for; Claude, Codex or agy runs it. New agents start with it on and you can untick it for one; off here, nothing is reviewed." = "Para agentes con su propio worktree. El revisor compara el cambio con lo que pediste; lo ejecuta Claude, Codex o agy. Los agentes nuevos empiezan con ella activada y puedes desmarcarla para uno; desactivada aquí, no se revisa nada."
 "Hand findings back to the agent without asking" = "Devolver los hallazgos al agente sin preguntar"
 "Off: you see what the reviewer found and choose whether the agent fixes it. New agents start with this; each can be changed." = "Desactivado: ves lo que encontró el revisor y eliges si el agente lo corrige. Los agentes nuevos empiezan así; cada uno se puede cambiar."
 "Fix what the reviewer finds without asking me" = "Corregir lo que encuentre el revisor sin preguntarme"
