@@ -11,12 +11,15 @@
 #   make release    test, build, and publish vVERSION on GitHub
 #   make cask       point the Homebrew cask at that release
 #   make publish    release, then cask
-#   make bump       next patch version: commit, tag and push it (PART=minor,
+#   make bump       next patch version, written in but not committed (PART=minor,
 #                   PART=major, or V=1.2.0-beta.1; DRY_RUN=1 to just check)
+#   make push       commit that version, tag it and push: CI releases and deploys
 #
-# The version comes from Cargo.toml. `make bump` raises it and pushes the
-# tag, which starts .github/workflows/release.yml: it builds macOS and Linux,
-# publishes the release and cask, then the website picks up the new version.
+# The version comes from Cargo.toml. `make bump` raises it and stops, so you
+# can build and try it here (`make install`). `make push` then commits it,
+# tags it and pushes the tag, which starts .github/workflows/release.yml: it
+# builds macOS and Linux, publishes the release and cask, then the website
+# picks up the new version.
 # `make release` and `make publish` do the same from this Mac for a tag that's
 # already pushed, and never make one themselves. Set DEVELOPER_ID to sign with your
 # certificate and NOTARY_PROFILE (a `xcrun notarytool store-credentials`
@@ -43,7 +46,7 @@ TAP_NAME := $(subst homebrew-,,$(TAP))
 # 1.2.0-beta.1 is a prerelease: on GitHub, but not in the cask.
 PRERELEASE := $(findstring -,$(VERSION))
 
-.PHONY: help tools test icon build app install dist dist-linux check release cask publish bump clean
+.PHONY: help tools test icon build app install dist dist-linux check release cask publish bump push clean
 
 help:
 	@sed -n 's/^#   //p' Makefile
@@ -190,6 +193,9 @@ publish: release cask
 PART ?= patch
 bump:
 	@scripts/bump.sh $(or $(V),$(PART))
+
+push:
+	@scripts/push.sh
 
 clean:
 	rm -rf $(DIST)

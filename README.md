@@ -401,18 +401,23 @@ Makefile         build, install and publish (`make help`)
 
 ## Releasing
 
-One command ships a release:
+A release is two steps, with a try of the new version in between:
 
 ```sh
 make bump              # 0.1.0 -> 0.1.1
 make bump PART=minor   # -> 0.2.0
 make bump PART=major   # -> 1.0.0
 make bump V=0.3.0-beta.1
-make bump V=0.1.0      # the current version, the first time
-make bump DRY_RUN=1    # check everything, change nothing
+make bump DRY_RUN=1    # say what it'd be, change nothing
+
+make install           # build it and try it here
+make push              # commit, tag and push it: CI releases and deploys
+make push DRY_RUN=1    # run push's checks, change nothing
 ```
 
-It refuses unless you're on `main` with nothing uncommitted and nothing to pull. It runs the tests, writes the new version into `Cargo.toml`, `Cargo.lock` and the website, commits that as "Release vX.Y.Z", tags it and pushes both. The tag starts `.github/workflows/release.yml`: it checks the tag matches `Cargo.toml`, runs the tests on macOS and Linux, builds the universal Pitwall.app and Linux tarballs for x86_64 and arm64, publishes them as the GitHub release and points the Homebrew cask at it. When it finishes, the website deploys with the new version; a push that names a version not released yet doesn't deploy the site on its own.
+`make bump` runs the tests and writes the new version into `Cargo.toml`, `Cargo.lock` and the website, and stops there: nothing is committed, tagged or pushed. If a step fails it puts those files back as they were, your own uncommitted edits in them included.
+
+`make push` refuses unless you're on `main`, nothing needs pulling, the version isn't tagged yet, and everything outside those four files is committed, so what you tried is what ships. It commits the version as "Release vX.Y.Z", tags it and pushes both together. To release a version that's already committed but was never tagged (the first one, say), run `make push` without bumping. The tag starts `.github/workflows/release.yml`: it checks the tag matches `Cargo.toml`, runs the tests on macOS and Linux, builds the universal Pitwall.app and Linux tarballs for x86_64 and arm64, publishes them as the GitHub release and points the Homebrew cask at it. When it finishes, the website deploys with the new version; a push that names a version not released yet doesn't deploy the site on its own.
 
 Updating the cask needs a token for the tap: a fine-grained token with **Contents: read and write** on `homebrew-tap`, saved in this repo as the Actions secret `TAP_TOKEN` (`gh secret set TAP_TOKEN`). Without it the release still goes out, and `make cask` updates the cask from here. Running the workflow by hand from the Actions tab builds everything without releasing, to check a build before tagging. A version with a hyphen (`0.3.0-beta.1`) is published as a prerelease and leaves the cask alone.
 
