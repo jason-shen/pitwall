@@ -10,6 +10,7 @@ pub mod git;
 pub mod hosts;
 pub mod kitty;
 pub mod mdhl;
+pub mod notes;
 pub mod paths;
 pub mod policy;
 pub mod prompt;

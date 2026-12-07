@@ -632,6 +632,17 @@ pub enum Request {
     ForgetMemory {
         id: i64,
     },
+    /// Write notes on what each change in `dir` does, for Changes to show:
+    /// everything since `base` when given, else staged and unstaged. `task`
+    /// says what was asked for, so a change nobody asked for stands out.
+    /// Answers `Text` with how many notes were written.
+    Explain {
+        dir: String,
+        #[serde(default)]
+        base: Option<String>,
+        #[serde(default)]
+        task: Option<String>,
+    },
     /// What you decided about review findings waiting on you: hand them
     /// back to the agent to fix, or not. `auto` hands later ones back
     /// without asking.

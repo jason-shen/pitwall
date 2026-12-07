@@ -141,7 +141,7 @@
       <div class="step-copy">
         <span class="num">04</span>
         <h3>像负责人一样审查，而不是当打字员。</h3>
-        <p>智能体每完成一轮，审查者都会对照你的要求检查改动，不只是看代码。发现问题时你会看到审查，再交回给智能体修复，直到审查通过。也可以设置成不问你、直接交回；不需要审查的智能体可以单独关掉。你也可以自己读 diff：在任意一行留言，把所有留言合成一条消息发回去。它走过的每一步都是一个快照，随时可以回退。</p>
+        <p>智能体每完成一轮，审查者都会对照你的要求检查改动，不只是看代码。发现问题时你会看到审查，再交回给智能体修复，直到审查通过。也可以设置成不问你、直接交回；不需要审查的智能体可以单独关掉。你也可以自己读 diff：每处改动上方都有一条说明，讲它做了什么，并标出你没要求的改动；这些说明不进 git，也不发给智能体。在任意一行留言，把所有留言合成一条消息发回去。它走过的每一步都是一个快照，随时可以回退。</p>
       </div>
       <div class="mock mock-diff">
         <div class="mock-bar"><span class="path">fix-login · 对比基线</span><span class="btn-mini btn-mini-on">发送 2 条给智能体</span></div>
@@ -152,6 +152,7 @@
 <span class="ln">14</span>
 <span class="ln">15</span><ins>+ fn now() -&gt; u64 {</ins>
 <span class="ln">16</span><ins>+     SystemTime::now().duration_since(UNIX_EPOCH)</ins></pre>
+        <div class="comment"><b>✎ 说明</b> 令牌现在会过期：超过 <code>expires_at</code> 的会话算作已登出。</div>
         <div class="comment"><b>💬 你</b> 用 <code>util::time</code> 里的时钟，这样测试可以伪造时间。</div>
       </div>
     </article>

@@ -130,9 +130,12 @@ async fn run(d: &Arc<Daemon>, t: &Arc<Task>, turn: u64) -> Result<()> {
         r.note = None;
     });
 
-    let prompt = prompt(&objective(t), last_said(t).as_deref(), &diff, &stat);
-    let (reply, stood_in) = ask(d, &cwd, &prompt).await?;
-    let (pass, text) = review::verdict(&reply);
+    let (labelled, keys) = pitwall_core::notes::label(&diff);
+    let prompt = prompt(&objective(t), last_said(t).as_deref(), &labelled, &stat);
+    let (reply, stood_in) = ask(d, &cwd, &prompt, false).await?;
+    let (review_part, notes) = pitwall_core::notes::split(&reply);
+    keep_notes(&cwd, notes.as_deref(), &keys).await;
+    let (pass, text) = review::verdict(&review_part);
     let path = tokio::task::spawn_blocking(move || -> Result<PathBuf> {
         review::ignore_folder(&project)?;
         std::fs::create_dir_all(review::dir(&project))?;
@@ -354,7 +357,83 @@ fn prompt(asked: &str, said: Option<&str>, diff: &str, stat: &str) -> String {
          something should change. Then a `# ` title, a short summary of what changed and \
          whether it meets the request, then findings ordered by severity: the file and line, \
          what's wrong, and a fix. Only report what should change before this is merged, not \
-         style preferences."
+         style preferences.\n\n{how}",
+        how = pitwall_core::notes::HOW,
+    )
+}
+
+/// Save the notes a reply had on the diff, for Changes to show. Losing
+/// them isn't worth failing a review over.
+async fn keep_notes(cwd: &Path, notes: Option<&str>, keys: &[String]) -> usize {
+    let Some(notes) = notes else {
+        return 0;
+    };
+    let batch = pitwall_core::notes::parse(notes, keys, pitwall_core::notes::now_ms());
+    let n = batch.hunks.len() + batch.files.len();
+    if batch.is_empty() {
+        return 0;
+    }
+    let dir = cwd.to_path_buf();
+    let saved = tokio::task::spawn_blocking(move || {
+        let path = pitwall_core::notes::path(&dir).ok_or_else(|| anyhow!("not in a git repo"))?;
+        pitwall_core::notes::save(&path, batch).map_err(anyhow::Error::from)
+    })
+    .await;
+    match saved {
+        Ok(Ok(())) => n,
+        Ok(Err(e)) => {
+            tracing::warn!("diff notes in {}: {e:#}", cwd.display());
+            0
+        }
+        Err(e) => {
+            tracing::warn!("diff notes: {e}");
+            0
+        }
+    }
+}
+
+/// Explain a diff for Changes, without judging it: the agent's work since
+/// it started when `base` is given, else what's staged and what isn't.
+/// Returns how many notes it wrote.
+pub async fn explain(d: &Arc<Daemon>, dir: PathBuf, base: Option<String>, task: Option<Arc<Task>>) -> Result<usize> {
+    let d2 = dir.clone();
+    let diff = tokio::task::spawn_blocking(move || -> Result<String> {
+        use pitwall_core::git::{diff, DiffMode};
+        Ok(match base {
+            Some(b) => diff(&d2, &DiffMode::Base(b), None)?,
+            None => diff(&d2, &DiffMode::Staged, None)? + &diff(&d2, &DiffMode::Unstaged, None)?,
+        })
+    })
+    .await??;
+    if diff.trim().is_empty() {
+        bail!("there are no changes to explain");
+    }
+    let (labelled, keys) = pitwall_core::notes::label(&diff);
+    let asked = task.as_ref().map(|t| objective(t));
+    let (reply, _) = ask(d, &dir, &explain_prompt(asked.as_deref(), &labelled), true).await?;
+    let notes = pitwall_core::notes::split(&reply).1.unwrap_or(reply);
+    match keep_notes(&dir, Some(&notes), &keys).await {
+        0 => bail!("the reply had no notes in it"),
+        n => Ok(n),
+    }
+}
+
+fn explain_prompt(asked: Option<&str>, diff: &str) -> String {
+    let (diff, cut) = match diff.char_indices().nth(MAX_DIFF) {
+        Some((i, _)) => (&diff[..i], "\n(The diff is cut short here.)\n"),
+        None => (diff, ""),
+    };
+    let asked = asked
+        .map(|a| format!("## What the user asked the agent for\n\n{a}\n\n"))
+        .unwrap_or_default();
+    format!(
+        "Explain this git diff to the person about to review it, so they can read it faster. \
+         Don't change anything, and don't judge whether it's good; read files when the diff \
+         doesn't show enough to say what a change does.\n\n\
+         {asked}\
+         ## The diff\n\n```diff\n{diff}```\n{cut}\n\
+         {how}\n\nWrite nothing before the `NOTES` line.",
+        how = pitwall_core::notes::HOW,
     )
 }
 
@@ -415,7 +494,8 @@ fn reviewer(d: &Daemon) -> Result<(String, AgentConfig, Kind, Option<String>)> {
 /// and a note when another agent stood in for the one you picked. All of
 /// them read only: Claude gets just its reading tools, Codex a read-only
 /// sandbox, agy its plan mode.
-async fn ask(d: &Daemon, cwd: &Path, prompt: &str) -> Result<(String, Option<String>)> {
+/// `quick` is for explaining a diff, where a faster model will do.
+async fn ask(d: &Daemon, cwd: &Path, prompt: &str, quick: bool) -> Result<(String, Option<String>)> {
     static ONE_AT_A_TIME: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let _turn = ONE_AT_A_TIME.acquire().await?;
     let (name, agent, kind, note) = reviewer(d)?;
@@ -437,6 +517,9 @@ async fn ask(d: &Daemon, cwd: &Path, prompt: &str) -> Result<(String, Option<Str
         Kind::Claude => {
             cmd.args(["-p", "--output-format", "json", "--tools", "Read,Grep,Glob"])
                 .arg("--strict-mcp-config");
+            if quick {
+                cmd.args(["--model", "haiku"]);
+            }
         }
         // -p takes the prompt itself; it doesn't read stdin. In print mode
         // it can't ask to run a command and gives up with no output if it
@@ -537,6 +620,8 @@ mod tests {
         let asked = p.find("add a logout button").unwrap();
         assert!(asked < p.find("+button").unwrap());
         assert!(p.contains("VERDICT: PASS") && p.contains("VERDICT: FIX"));
+        // Notes on each change come back in the same reply.
+        assert!(p.contains("`NOTES`"));
         assert!(!p.contains("cut short"));
         let big = "+x\n".repeat(MAX_DIFF);
         assert!(prompt("a", None, &big, " a | 1 +\n").contains("cut short"));

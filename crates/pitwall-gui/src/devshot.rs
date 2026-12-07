@@ -1,5 +1,5 @@
 //! Debug builds only: `PITWALL_SHOT=/tmp/shot` steps through the screens listed in
-//! `PITWALL_SHOT_STEPS` (empty, terminal, changes, files, memory, messages, open:<id>, reviewask:<id>, askbranch:<dir>, file:<path>, bar[:query], settings, newagent, approval, toast, join:<pane>:<tab>, separate:<pane>, connect:<hosts>, fleet:<hosts>:<command>, addremote:<addr>[:<name>], saveremote, group:<name>, move:<remote>:<group>, remove:<remote>, projects, remotes, keystab, tillertab, tillerform, tillerlocal:<helper>, tilleropen:<session>, termfile:<path>, closefile, welcome, tour:<n>, lang:<code>, keypw:<pw>, addkey:<name>:<service>:<secret>, reveal:<pw>, startreview, auto, drop:<path>, split, select, size:WxH, pitwall), saves a BMP of the
+//! `PITWALL_SHOT_STEPS` (empty, terminal, changes, files, memory, messages, open:<id>, reviewask:<id>, askbranch:<dir>, file:<path>, bar[:query], settings, newagent, approval, toast, join:<pane>:<tab>, separate:<pane>, connect:<hosts>, fleet:<hosts>:<command>, addremote:<addr>[:<name>], saveremote, group:<name>, move:<remote>:<group>, remove:<remote>, projects, remotes, keystab, tillertab, tillerform, tillerlocal:<helper>, tilleropen:<session>, termfile:<path>, closefile, welcome, tour:<n>, lang:<code>, keypw:<pw>, addkey:<name>:<service>:<secret>, reveal:<pw>, startreview, auto, drop:<path>, split, select, size:WxH, pitwall, explain, wait:<secs>), saves a BMP of the
 //! window after each, then quits. Lets UI changes be checked without screen
 //! recording permission.
 
@@ -313,6 +313,12 @@ impl DevShot {
                     app.onboard = Some(crate::views::Onboard::Tour(n.parse().unwrap_or(0)))
                 }
                 Some(("lang", code)) => app.settings.language = code.to_string(),
+                // wait:<secs> holds the next shot, for something slow like Explain.
+                Some(("wait", secs)) => {
+                    self.at = Instant::now() + Duration::from_secs(secs.parse().unwrap_or(30));
+                    self.steps[self.next] = format!("@{step}");
+                    return;
+                }
                 Some(("bar", q)) => {
                     app.bar = Some(crate::app::CmdBar {
                         query: q.to_string(),
@@ -320,6 +326,15 @@ impl DevShot {
                     })
                 }
                 _ => match step.as_str() {
+                    "alldiff" => app.show_main(crate::app::MainSrc::Changes {
+                        path: None,
+                        mode: pitwall_core::git::DiffMode::Unstaged,
+                    }),
+                    "explain" => {
+                        if app.explaining.is_empty() {
+                            app.explain_diff();
+                        }
+                    }
                     "pitwall" => {
                         fake_fleet(app);
                         self.fleet = true;

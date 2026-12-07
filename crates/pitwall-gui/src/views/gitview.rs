@@ -1,8 +1,11 @@
 //! The git view: lazygit's layout and keys, scoped to the tab's directory,
 //! plus the agent-only parts (diff vs the agent's base, merge, snapshots).
 
+use std::collections::HashMap;
+
 use super::*;
 use crate::app::Panel;
+use pitwall_core::notes::Note;
 use crate::i18n::{tr, trf};
 
 const TITLES: [&str; 5] = [
@@ -506,6 +509,26 @@ fn main_panel(
         .is_some_and(|t| t.agent != "shell" || t.worktree.is_some());
     let remarks = app.remarks.get(id).cloned().unwrap_or_default();
     let font = theme::term_font(app.settings.font_size - 0.5);
+    let dir = app.ctx_dir();
+    app.refresh_notes(&dir);
+    let explaining = app.explaining.contains(&dir);
+    let notes_on = app.settings.diff_notes;
+    let (hunk_notes, file_notes) = {
+        let d = &app.tabs[cur].git.diff;
+        let store = &app.diff_notes[&dir].store;
+        let hunk_notes: Vec<Option<Note>> =
+            d.keys.iter().map(|k| store.hunks.get(k).cloned()).collect();
+        let mut by_file: HashMap<&str, Vec<String>> = HashMap::new();
+        for (h, k) in d.parsed.hunks.iter().zip(&d.keys) {
+            by_file.entry(h.file.as_str()).or_default().push(k.clone());
+        }
+        let file_notes: HashMap<String, Note> = by_file
+            .iter()
+            .filter_map(|(f, keys)| Some((f.to_string(), store.file_note(f, keys)?.clone())))
+            .collect();
+        (hunk_notes, file_notes)
+    };
+    let has_notes = hunk_notes.iter().any(Option::is_some) || !file_notes.is_empty();
     let gv = &mut app.tabs[cur].git;
     let src = gv.main.clone();
     let d = &mut gv.diff;
@@ -606,6 +629,25 @@ fn main_panel(
                 }
             }
         }
+        // A commit or a snapshot is history; Explain is for what's changing.
+        if !matches!(src, Some(MainSrc::Commit(_) | MainSrc::Snapshot(_))) {
+            let label = if explaining { tr("explaining…") } else { tr("✎ explain") };
+            if ui
+                .add_enabled(!explaining, egui::Button::new(label).small())
+                .on_hover_text(tr("x: a note over each change saying what it does, by the Reviewer from Settings. Shown only here: not written into git, not sent to the agent"))
+                .clicked()
+            {
+                acts.push(Action::Explain);
+            }
+        }
+        if has_notes
+            && ui
+                .selectable_label(notes_on, RichText::new(tr("notes")).small())
+                .on_hover_text(tr("Show or hide the notes on each change"))
+                .clicked()
+        {
+            acts.push(Action::ToggleDiffNotes);
+        }
         let files = d.parsed.files.len();
         let (a, rm) = d
             .parsed
@@ -636,23 +678,73 @@ fn main_panel(
     }
 
     let row_h = ui.fonts_mut(|f| f.row_height(&font)) + 1.0;
+    // Notes are rows of their own, so the diff still scrolls a row at a time.
+    let char_w = ui.fonts_mut(|f| f.glyph_width(&font, 'M')).max(1.0);
+    let cols = (((inner.width() - 30.0) / char_w) as usize).max(30);
+    let mut rows: Vec<Row> = Vec::with_capacity(d.parsed.lines.len());
+    let mut row_of = vec![0; d.parsed.lines.len()];
+    for (i, l) in d.parsed.lines.iter().enumerate() {
+        let note = l
+            .hunk
+            .filter(|_| notes_on && l.kind == LineKind::Hunk)
+            .and_then(|h| hunk_notes.get(h)?.as_ref());
+        if let Some(n) = note {
+            note_rows(&mut rows, if n.flag { "⚠ " } else { "✎ " }, n, cols, i);
+        }
+        row_of[i] = rows.len();
+        rows.push(Row::Line(i));
+        let summary = l
+            .file
+            .as_ref()
+            .filter(|_| notes_on && l.kind == LineKind::FileHeader)
+            .and_then(|f| file_notes.get(f));
+        if let Some(n) = summary {
+            note_rows(&mut rows, "≡ ", n, cols, i);
+        }
+    }
     let mut sa = ScrollArea::both()
         .id_salt(("gitmain", p))
         .auto_shrink([false, false]);
     if d.scroll_to_cursor {
+        let row = row_of.get(d.cursor).copied().unwrap_or(0);
         sa = sa.vertical_scroll_offset(
-            (d.cursor as f32 * row_h - ui.available_height() / 2.0).max(0.0),
+            (row as f32 * row_h - ui.available_height() / 2.0).max(0.0),
         );
         d.scroll_to_cursor = false;
     }
     let cur_h = d.parsed.lines.get(d.cursor).and_then(|l| l.hunk);
-    let total = d.parsed.lines.len();
+    let total = rows.len();
     let commented: std::collections::HashSet<(String, Option<usize>)> =
         remarks.iter().map(|r| (r.file.clone(), r.line)).collect();
     let mut click: Option<(usize, bool)> = None;
     sa.show_rows(ui, row_h, total, |ui, range| {
         let width = ui.available_width().max(800.0);
-        for i in range {
+        for row in range {
+            let i = match &rows[row] {
+                Row::Line(i) => *i,
+                Row::Note { text, flag, at } => {
+                    let (rect, r) = ui.allocate_exact_size(vec2(width, row_h), Sense::click());
+                    let c = if *flag { AMBER } else { ACCENT };
+                    let painter = ui.painter();
+                    painter.rect_filled(rect, 0.0, c.gamma_multiply(0.07));
+                    painter.rect_filled(
+                        Rect::from_min_size(rect.min + vec2(5.0, 0.0), vec2(2.0, row_h)),
+                        0.0,
+                        c.gamma_multiply(0.6),
+                    );
+                    painter.text(
+                        rect.left_center() + vec2(16.0, 0.0),
+                        Align2::LEFT_CENTER,
+                        text,
+                        FontId::proportional(font.size),
+                        if *flag { AMBER } else { TEXT },
+                    );
+                    if r.clicked() {
+                        click = Some((*at, false));
+                    }
+                    continue;
+                }
+            };
             let l = &d.parsed.lines[i];
             let (rect, r) = ui.allocate_exact_size(vec2(width, row_h), Sense::click());
             let painter = ui.painter();
@@ -796,6 +888,7 @@ fn keys(ui: &mut Ui, app: &mut App, is_agent: bool, acts: &mut Vec<Action>) {
                 app.tabs[cur].git.panel = Panel::Main;
             }
             Key::C if !m.shift => acts.push(Action::StartCommit),
+            Key::X => acts.push(Action::Explain),
             Key::M if is_agent => acts.push(Action::Accept),
             Key::B if is_agent => {
                 if let Some(b) = base_of(app) {
@@ -934,5 +1027,70 @@ fn main_key(app: &mut App, key: Key, m: egui::Modifiers, acts: &mut Vec<Action>)
     }
     if d.cursor != before {
         d.scroll_to_cursor = true;
+    }
+}
+
+/// A row of the diff as drawn: one of its lines, or a line of a note.
+enum Row {
+    Line(usize),
+    /// `at` is the diff line it's about, picked when the note is clicked.
+    Note { text: String, flag: bool, at: usize },
+}
+
+fn note_rows(rows: &mut Vec<Row>, mark: &str, n: &Note, cols: usize, at: usize) {
+    for (i, line) in wrap(&n.text, cols.saturating_sub(2)).into_iter().enumerate() {
+        let lead = if i == 0 { mark } else { "   " };
+        rows.push(Row::Note {
+            text: format!("{lead}{line}"),
+            flag: n.flag,
+            at,
+        });
+    }
+}
+
+/// Word wrap to `cols` characters. Text with no spaces, like Chinese, is
+/// cut wherever it reaches the edge.
+fn wrap(text: &str, cols: usize) -> Vec<String> {
+    let cols = cols.max(10);
+    let mut out = vec![];
+    let mut cur = String::new();
+    let mut len = 0;
+    for word in text.split_whitespace() {
+        let chars: Vec<char> = word.chars().collect();
+        if len > 0 && len + 1 + chars.len() > cols {
+            out.push(std::mem::take(&mut cur));
+            len = 0;
+        }
+        for piece in chars.chunks(cols) {
+            if len > 0 && len + 1 + piece.len() > cols {
+                out.push(std::mem::take(&mut cur));
+                len = 0;
+            }
+            if len > 0 {
+                cur.push(' ');
+                len += 1;
+            }
+            cur.extend(piece);
+            len += piece.len();
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notes_wrap_at_words_and_cut_long_runs() {
+        assert_eq!(wrap("one two three four", 10), vec!["one two", "three four"]);
+        let cjk = "改".repeat(25);
+        let lines = wrap(&cjk, 10);
+        assert_eq!(lines.len(), 3);
+        assert!(lines.iter().all(|l| l.chars().count() <= 10));
+        assert!(wrap("", 10).is_empty());
     }
 }

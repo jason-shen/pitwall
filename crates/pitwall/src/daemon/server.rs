@@ -316,6 +316,11 @@ async fn handle(d: &Arc<Daemon>, conn: &Arc<Conn>, req: Request) -> Result<Respo
             d.deliver(&t, from, &line, text).await?;
             Response::Ok
         }
+        Request::Explain { dir, base, task } => {
+            let task = task.and_then(|id| d.task(&id).ok());
+            let n = super::review::explain(d, std::path::PathBuf::from(dir), base, task).await?;
+            Response::Text(n.to_string())
+        }
         Request::ReviewAnswer { id, send, auto } => {
             let t = d.task(&id)?;
             super::review::answer(d, &t, send, auto).await?;

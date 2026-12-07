@@ -269,6 +269,8 @@ pub struct GitView {
 pub struct DiffView {
     pub title: String,
     pub parsed: ParsedDiff,
+    /// Each hunk's key for its note, worked out once per load.
+    pub keys: Vec<String>,
     pub cursor: usize,
     pub scroll_to_cursor: bool,
     pub error: Option<String>,
@@ -395,6 +397,7 @@ pub enum Reply {
         result: Result<Vec<Memory>, String>,
     },
     Messages(Result<Vec<AgentMessage>, String>),
+    Explained(PathBuf, Result<usize, String>),
 }
 
 /// A project's memories, from the daemon.
@@ -407,6 +410,14 @@ pub struct MemList {
 
 /// How many messages between agents the window holds on to.
 const MESSAGES_KEPT: usize = 500;
+
+/// A repo's notes on its diffs, read from the file the daemon writes.
+pub struct DiffNotes {
+    path: Option<PathBuf>,
+    pub store: pitwall_core::notes::Store,
+    stamp: Option<std::time::SystemTime>,
+    checked: Instant,
+}
 
 /// How many things agents did the pit wall's feed holds on to.
 const ACTIVITY_KEPT: usize = 200;
@@ -718,6 +729,10 @@ pub struct App {
     pub review_asks: Vec<ReviewAsk>,
     /// The pit wall shows in place of the cards.
     pub pit_wall: bool,
+    /// Notes on diffs, by the folder the diff is of.
+    pub diff_notes: HashMap<PathBuf, DiffNotes>,
+    /// Folders whose changes are being explained.
+    pub explaining: HashSet<PathBuf>,
     /// What agents did, newest last.
     pub activity: VecDeque<Activity>,
     pub msg_ui: MsgUi,
@@ -931,6 +946,8 @@ impl App {
             messages: None,
             review_asks: vec![],
             pit_wall: false,
+            diff_notes: HashMap::new(),
+            explaining: HashSet::new(),
             activity: VecDeque::new(),
             msg_ui: MsgUi::default(),
             ask_branch: None,
@@ -2050,6 +2067,64 @@ impl App {
         }
     }
 
+    /// Read `dir`'s diff notes again when the file has changed, looking at
+    /// most every couple of seconds.
+    pub fn refresh_notes(&mut self, dir: &Path) {
+        let n = self.diff_notes.entry(dir.to_path_buf()).or_insert_with(|| DiffNotes {
+            path: pitwall_core::notes::path(dir),
+            store: Default::default(),
+            stamp: None,
+            checked: Instant::now() - Duration::from_secs(60),
+        });
+        if n.checked.elapsed() < Duration::from_secs(2) {
+            return;
+        }
+        n.checked = Instant::now();
+        let Some(path) = &n.path else {
+            return;
+        };
+        let stamp = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+        if stamp != n.stamp {
+            n.stamp = stamp;
+            n.store = pitwall_core::notes::load(path);
+        }
+    }
+
+    /// Ask for notes on what each change in the open diff does. An agent's
+    /// work is explained against where it started and what it was asked.
+    pub fn explain_diff(&mut self) {
+        let dir = self.ctx_dir();
+        if self.explaining.contains(&dir) {
+            return;
+        }
+        if !self.daemon_has_memory() {
+            return self.notify(tr("The pitwall daemon running now is an older build. Restart it from the banner in the sidebar to explain changes."), true);
+        }
+        let task = self
+            .tabs
+            .get(self.cur)
+            .and_then(|t| self.tasks.get(&t.id))
+            .filter(|t| t.agent != "shell" || t.worktree.is_some());
+        let base = task.and_then(|t| t.base.clone());
+        let task = task.map(|t| t.id.clone());
+        self.explaining.insert(dir.clone());
+        self.notify(tr("explaining the changes…"), false);
+        let req = Request::Explain {
+            dir: dir.display().to_string(),
+            base,
+            task,
+        };
+        self.call(req, move |r| {
+            Some(Reply::Explained(
+                dir,
+                r.map(|resp| match resp {
+                    Response::Text(n) => n.parse().unwrap_or(0),
+                    _ => 0,
+                }),
+            ))
+        });
+    }
+
     /// What a new agent starts with, from Settings.
     pub fn review_choice(&self) -> ReviewChoice {
         ReviewChoice {
@@ -3083,6 +3158,7 @@ impl App {
                 d.title = title;
                 match result {
                     Ok(p) => {
+                        d.keys = p.hunks.iter().map(pitwall_core::notes::key).collect();
                         d.parsed = p;
                         d.error = None;
                     }
@@ -3174,6 +3250,18 @@ impl App {
             Reply::Leftovers(v) => {
                 self.leftovers_running = false;
                 self.leftovers = v.into_iter().map(|(p, repo, l)| (p, (repo, l))).collect();
+            }
+            Reply::Explained(dir, r) => {
+                self.explaining.remove(&dir);
+                match r {
+                    Ok(n) => {
+                        if let Some(n) = self.diff_notes.get_mut(&dir) {
+                            n.checked = Instant::now() - Duration::from_secs(60);
+                        }
+                        self.notify(trf!("wrote {n} notes on the changes", n = n), false);
+                    }
+                    Err(e) => self.notify(trf!("couldn't explain the changes: {e}", e = e), true),
+                }
             }
             Reply::Messages(r) => match r {
                 Ok(v) => self.messages = Some(v),

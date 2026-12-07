@@ -61,6 +61,9 @@ pub(crate) enum Action {
     ShowReview(String),
     /// Show the pit wall, or go back to the cards.
     PitWall(bool),
+    /// Notes on what each change in the open diff does.
+    Explain,
+    ToggleDiffNotes,
     ForgetMemory(i64),
     OpenTerm(String),
     OpenFile(String, Option<usize>),
@@ -6378,6 +6381,8 @@ pub(crate) fn apply(app: &mut App, a: Action) {
         Action::SendMessage(to, text) => app.send_message(to, text),
         Action::ShowReview(id) => app.show_review(&id),
         Action::PitWall(on) => app.pit_wall = on,
+        Action::Explain => app.explain_diff(),
+        Action::ToggleDiffNotes => app.settings.diff_notes = !app.settings.diff_notes,
         Action::ForgetMemory(id) => app.forget_memory(id),
         Action::OpenTerm(id) => app.open_item(&id),
         Action::OpenFile(f, line) => {

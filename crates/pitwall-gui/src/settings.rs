@@ -91,6 +91,8 @@ pub struct Settings {
     pub tile_mod: crate::tiling::TileMod,
     /// The tab strip runs along the bottom of the stage instead of the top.
     pub tabs_bottom: bool,
+    /// Show the notes on what each change does in Changes.
+    pub diff_notes: bool,
     pub snippets: Vec<Snippet>,
     /// Post a system notification when an agent needs you or finishes while
     /// pitwall is in the background.
@@ -198,6 +200,7 @@ impl Default for Settings {
             review_auto: false,
             tile_mod: Default::default(),
             tabs_bottom: false,
+            diff_notes: true,
             snippets: vec![],
             system_notifications: true,
             notify_sound: true,

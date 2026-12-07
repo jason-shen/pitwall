@@ -33,6 +33,12 @@ fn run(dir: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// The repo's `.git` folder, the one its worktrees share.
+pub fn common_dir(dir: &Path) -> Option<PathBuf> {
+    let p = PathBuf::from(run(dir, &["rev-parse", "--git-common-dir"]).ok()?.trim());
+    Some(if p.is_absolute() { p } else { dir.join(p) })
+}
+
 pub fn root(dir: &Path) -> Option<PathBuf> {
     run(dir, &["rev-parse", "--show-toplevel"])
         .ok()
