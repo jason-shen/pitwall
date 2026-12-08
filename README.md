@@ -26,6 +26,7 @@ It's also a real terminal, drawn on the GPU, so the agents run in their own TUIs
 - **Review built for agents:** every turn's change reviewed against what you asked for and handed back to fix until it passes, a note over each change saying what it does, diff against the agent's base, line comments sent back to it, discard a hunk, Accept to commit and merge.
 - **Agents that talk to each other** through the `pitwall` command: list, message, wait on and read one another.
 - **A pit wall** (⌘⇧M): every agent in every project on one screen, with what each is doing, what it has changed, who it has talked to and what's waiting on you, answered from its card.
+- **Workflows** (⌘⇧L): agents on a schedule, laid out on a canvas. A trigger, the agents that run one after another, and a notification or a file for what they wrote.
 - **Project memory.** What agents learn about a project is kept between sessions and handed to the next ones: pinned facts and where the branch left off when a session starts, matching notes with each prompt. It learns from finished sessions too, and you review what it keeps.
 - **Projects first.** The sidebar is a tree of your projects, each with its Changes, Files, briefs and terminals.
 - **Remotes.** SSH sessions to your servers as terminal cards: groups, Connect all side by side, typing broadcast to every box, a command run across many, and agents running on a server listed with your own.
@@ -117,6 +118,20 @@ Any terminal running claude, codex, opencode, gemini, agy (Antigravity), hermes,
 Agents that have messaged each other are joined by a line with the count on it, and a message in the last few seconds sends a dot along it. Below the cards, or beside them on a wide window, **Activity** lists what agents did since the window opened, newest first: started, finished a turn, blocked on a question, wanted to run a command, review checking, found things, handed back or passed, messages, quit. Click a card or a name in the feed to open that agent; opening anything, or **Back to the cards**, puts the cards back.
 
 An agent running on a server, in a remote session, is listed too, as `machine · claude` with a **remote** badge. Locally all pitwall can see is `ssh`, so it reads the agent off the session's screen and title the way keel does: the agent's name leading the title (Claude Code's `✳ <topic>` counts), or its name on screen together with its own UI.
+
+### Workflows
+
+**⟿ Workflows** in the tab strip (⌘⇧L, or "workflows" in the command bar) opens a canvas of steps joined by lines. A new workflow starts as three: a **Schedule** at 08:00 every day, an **Agent** with an empty prompt, and a **Notification**.
+
+- **Trigger.** A schedule (daily or hourly, on every day, weekdays, weekends or one day of the week, at a time) or **Run by hand**. **Run now** runs everything after it.
+- **Agent.** A prompt, the folder it runs in, which agent (claude, codex or agy) and which model. It runs without a window, reading files and searching the web and changing nothing: Claude gets only its reading and web tools, Codex a read-only sandbox with search on, agy its plan mode. `{input}` in the prompt is what the steps before it wrote; leave it out and that goes at the end. **Run step** runs it alone on what came in last time.
+- **Output.** A **Notification** (empty body sends what came in), or **Write to a file**, added to the end under a date heading or replacing it.
+
+Drag a step by its label. Drag from the ● on a step's right to the next step to join them; hover a line and click its × to take it out. A step can feed more than one, and one can take in several: they run in order, and a step whose input failed is skipped. Scroll or drag the background to pan, pinch or ⌘-scroll to zoom, double-click to fit everything in view. Select a step and press Backspace to delete it, or right-click its label.
+
+Each step shows when it last ran and what it wrote, or why it failed. Changes save a moment after you stop. **Pause schedule** keeps a workflow from firing while Run now still works.
+
+The daemon keeps the workflows in `~/.pitwall/workflows.json` and fires the schedules, so they run with the window closed. A slot missed while the machine was asleep runs when it wakes, if that's within six hours. Notifications go through the window when it's open, else through the system (`osascript` on macOS, `notify-send` on Linux). A run finishing or failing shows in the pit wall's Activity.
 
 ### Tabs and cards
 
@@ -281,6 +296,7 @@ Clashes are flagged in Settings, and **⌘⇧/** lists everything as it's set no
 | New agent / terminal / project / brief | ⌘⇧N / ⌘⇧T / ⌘⌥N / ⌘⌥B | Ctrl+Shift+N / T, Ctrl+Alt+N / B |
 | Next agent that needs you | ⌘⇧A | Ctrl+Shift+A |
 | Pit wall: every agent at a glance | ⌘⇧M | Ctrl+Shift+M |
+| Workflows: agents on a schedule | ⌘⇧L | Ctrl+Shift+L |
 | Approve / reject this agent's pending command | ⌘⇧Y / ⌘⇧R | Ctrl+Shift+Y / R |
 | Brief: finish with AI / hand to agent | ⌘⌥F / ⌘⌥↵ | Ctrl+Alt+F / Enter |
 | Changes / Files / undo history (again to go back) | ⌘⇧G / ⌘⇧O / ⌘⇧U | Ctrl+Shift+G / O / U |

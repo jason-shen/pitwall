@@ -438,13 +438,13 @@ fn explain_prompt(asked: Option<&str>, diff: &str) -> String {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Kind {
+pub(crate) enum Kind {
     Claude,
     Codex,
     Agy,
 }
 
-fn kind_of(command: &str) -> Option<Kind> {
+pub(crate) fn kind_of(command: &str) -> Option<Kind> {
     match Path::new(command).file_name()?.to_str()? {
         "claude" => Some(Kind::Claude),
         "codex" => Some(Kind::Codex),
@@ -491,34 +491,77 @@ fn reviewer(d: &Daemon) -> Result<(String, AgentConfig, Kind, Option<String>)> {
 }
 
 /// Run the reviewer headless in the agent's worktree and return its reply,
-/// and a note when another agent stood in for the one you picked. All of
-/// them read only: Claude gets just its reading tools, Codex a read-only
-/// sandbox, agy its plan mode.
+/// and a note when another agent stood in for the one you picked.
 /// `quick` is for explaining a diff, where a faster model will do.
 async fn ask(d: &Daemon, cwd: &Path, prompt: &str, quick: bool) -> Result<(String, Option<String>)> {
     static ONE_AT_A_TIME: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let _turn = ONE_AT_A_TIME.acquire().await?;
     let (name, agent, kind, note) = reviewer(d)?;
+    let how = Headless {
+        model: (quick && kind == Kind::Claude).then(|| "haiku".to_string()),
+        web: false,
+        what: "review",
+    };
+    let reply = headless(&name, &agent, kind, cwd, prompt, &how).await?;
+    Ok((reply, note))
+}
+
+pub(crate) struct Headless {
+    /// None for the agent's default.
+    pub model: Option<String>,
+    /// Let it search and read the web.
+    pub web: bool,
+    /// For errors: "took more than 20 minutes to {what}".
+    pub what: &'static str,
+}
+
+/// Run one prompt through claude, codex or agy without a window and return
+/// the reply. All of them read only: Claude gets just its reading tools,
+/// Codex a read-only sandbox, agy its plan mode.
+pub(crate) async fn headless(
+    name: &str,
+    agent: &AgentConfig,
+    kind: Kind,
+    cwd: &Path,
+    prompt: &str,
+    how: &Headless,
+) -> Result<String> {
+    static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let what = how.what;
     let program = super::task::resolve_command(&agent.command);
     let last = std::env::temp_dir().join(format!(
-        "pitwall-review-{}-{}.md",
+        "pitwall-{what}-{}-{}.md",
         std::process::id(),
-        pitwall_core::now_unix()
+        RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let mut cmd = tokio::process::Command::new(&program);
     let mut stdin = Some(prompt.to_string());
     match kind {
         Kind::Codex => {
-            cmd.args(["exec", "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check"])
-                .arg("--output-last-message")
-                .arg(&last)
-                .arg("-");
+            // --search belongs to codex itself, not to exec.
+            if how.web {
+                cmd.arg("--search");
+            }
+            cmd.args(["exec", "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check"]);
+            if let Some(m) = &how.model {
+                cmd.args(["-m", m]);
+            }
+            cmd.arg("--output-last-message").arg(&last).arg("-");
         }
         Kind::Claude => {
-            cmd.args(["-p", "--output-format", "json", "--tools", "Read,Grep,Glob"])
+            let tools = if how.web {
+                "Read,Grep,Glob,WebSearch,WebFetch"
+            } else {
+                "Read,Grep,Glob"
+            };
+            cmd.args(["-p", "--output-format", "json", "--tools", tools])
                 .arg("--strict-mcp-config");
-            if quick {
-                cmd.args(["--model", "haiku"]);
+            if how.web {
+                // Print mode can't ask, so the web tools need saying yes to here.
+                cmd.args(["--allowedTools", "WebSearch,WebFetch"]);
+            }
+            if let Some(m) = &how.model {
+                cmd.args(["--model", m]);
             }
         }
         // -p takes the prompt itself; it doesn't read stdin. In print mode
@@ -526,6 +569,9 @@ async fn ask(d: &Daemon, cwd: &Path, prompt: &str, quick: bool) -> Result<(Strin
         // tries, so it's told to stay with its file tools.
         Kind::Agy => {
             stdin = None;
+            if let Some(m) = &how.model {
+                cmd.args(["--model", m]);
+            }
             cmd.args(["--mode", "plan", "--output-format", "text", "-p"]).arg(format!(
                 "{prompt}\n\nDon't run shell commands: you can't be given permission here. \
                  Read and search files with your file tools."
@@ -553,7 +599,7 @@ async fn ask(d: &Daemon, cwd: &Path, prompt: &str, quick: bool) -> Result<(Strin
     }
     let out = tokio::time::timeout(Duration::from_secs(20 * 60), child.wait_with_output())
         .await
-        .map_err(|_| anyhow!("{name} took more than 20 minutes to review"))??;
+        .map_err(|_| anyhow!("{name} took more than 20 minutes to {what}"))??;
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
     let last_line = |t: &str| {
@@ -587,9 +633,9 @@ async fn ask(d: &Daemon, cwd: &Path, prompt: &str, quick: bool) -> Result<(Strin
     // agy exits 0 with nothing on stdout when it gives up, and says why
     // on stderr.
     if reply.trim().is_empty() {
-        bail!("{name} wrote no review: {}", last_line(&stderr));
+        bail!("{name} wrote nothing: {}", last_line(&stderr));
     }
-    Ok((reply, note))
+    Ok(reply)
 }
 
 #[cfg(test)]

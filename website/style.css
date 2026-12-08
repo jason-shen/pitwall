@@ -484,6 +484,37 @@ h4 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.
   .js .reveal { opacity: 1; transform: none; }
 }
 
+/* Workflows: three steps on a dotted canvas, joined the way the app joins them. */
+.flow {
+  max-width: var(--wrap); margin: 0 auto; padding: 48px 36px;
+  display: grid; grid-template-columns: 1fr 64px 1fr 64px 1fr; align-items: center;
+  border: 1px solid var(--line); border-radius: 22px;
+  background: radial-gradient(rgba(255,255,255,0.07) 1px, transparent 1px) 0 0 / 22px 22px, var(--bg-2);
+}
+.fnode { min-width: 0; }
+.fhead { display: flex; justify-content: space-between; font: 500 13px var(--body); color: var(--muted); margin: 0 4px 8px; }
+.fhead em { font-style: normal; color: var(--green); font-size: 12px; }
+.fcard { display: grid; gap: 10px; background: var(--card); border: 1px solid var(--line-2); border-radius: 14px; padding: 14px; font-size: 14px; box-shadow: 0 30px 60px -30px rgba(0,0,0,0.8); }
+.fsel { background: var(--card-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-weight: 600; }
+.frow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: var(--dim); font-size: 13px; }
+.frow span { background: var(--card-2); border: 1px solid var(--line); color: var(--text); padding: 3px 8px; border-radius: 6px; }
+.frow .ftitle { flex: 1; }
+.fcard small { color: var(--dim); font-size: 12.5px; }
+.fprompt { background: var(--bg-2); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-size: 13.5px; line-height: 1.5; color: #c3c9d3; }
+.frun { text-align: center; background: var(--text); color: var(--bg); font-weight: 600; font-size: 13.5px; border-radius: 8px; padding: 7px; }
+.flink { position: relative; height: 2px; margin: 0 10px; opacity: 0.75; background: repeating-linear-gradient(90deg, var(--teal) 0 6px, transparent 6px 11px); }
+.flink::before, .flink::after { content: ""; position: absolute; top: 50%; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--teal); background: var(--bg-2); transform: translateY(-50%); }
+.flink::before { left: -10px; }
+.flink::after { right: -10px; }
+.flow-note { max-width: var(--wrap); margin: 28px auto 0; text-align: center; font-size: 15px; color: var(--dim); }
+@media (max-width: 960px) {
+  .flow { grid-template-columns: 1fr; padding: 28px 20px; }
+  .flink { width: 2px; height: 40px; margin: 10px auto; background: repeating-linear-gradient(180deg, var(--teal) 0 6px, transparent 6px 11px); }
+  .flink::before, .flink::after { left: 50%; transform: translateX(-50%); }
+  .flink::before { top: -10px; }
+  .flink::after { top: auto; bottom: -10px; right: auto; }
+}
+
 /* Chinese: the Latin fonts carry no CJK, so the system's take over for it.
    Tight tracking and sub-1 leading crush CJK headings. */
 :root:lang(zh) {

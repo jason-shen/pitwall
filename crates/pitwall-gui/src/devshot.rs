@@ -1,5 +1,5 @@
 //! Debug builds only: `PITWALL_SHOT=/tmp/shot` steps through the screens listed in
-//! `PITWALL_SHOT_STEPS` (empty, terminal, changes, files, memory, messages, open:<id>, reviewask:<id>, askbranch:<dir>, file:<path>, bar[:query], settings, newagent, approval, toast, join:<pane>:<tab>, separate:<pane>, connect:<hosts>, fleet:<hosts>:<command>, addremote:<addr>[:<name>], saveremote, group:<name>, move:<remote>:<group>, remove:<remote>, projects, remotes, keystab, tillertab, tillerform, tillerlocal:<helper>, tilleropen:<session>, termfile:<path>, closefile, welcome, tour:<n>, lang:<code>, keypw:<pw>, addkey:<name>:<service>:<secret>, reveal:<pw>, startreview, auto, drop:<path>, split, select, size:WxH, pitwall, explain, wait:<secs>), saves a BMP of the
+//! `PITWALL_SHOT_STEPS` (empty, terminal, changes, files, memory, messages, open:<id>, reviewask:<id>, askbranch:<dir>, file:<path>, bar[:query], settings, newagent, approval, toast, join:<pane>:<tab>, separate:<pane>, connect:<hosts>, fleet:<hosts>:<command>, addremote:<addr>[:<name>], saveremote, group:<name>, move:<remote>:<group>, remove:<remote>, projects, remotes, keystab, tillertab, tillerform, tillerlocal:<helper>, tilleropen:<session>, termfile:<path>, closefile, welcome, tour:<n>, lang:<code>, keypw:<pw>, addkey:<name>:<service>:<secret>, reveal:<pw>, startreview, auto, drop:<path>, split, select, size:WxH, pitwall, explain, wait:<secs>, workflows, newflow, flowprompt:<text>, flowmodel:<model>, flowfit, flowrun, fakerun), saves a BMP of the
 //! window after each, then quits. Lets UI changes be checked without screen
 //! recording permission.
 
@@ -319,6 +319,27 @@ impl DevShot {
                     self.steps[self.next] = format!("@{step}");
                     return;
                 }
+                Some(("flowprompt", text)) => {
+                    if let Some(w) = app.flow.edit.as_mut() {
+                        for n in w.nodes.iter_mut() {
+                            if let pitwall_core::workflow::Step::Agent(a) = &mut n.step {
+                                a.prompt = text.to_string();
+                                a.dir = std::env::current_dir()
+                                    .map(|d| d.display().to_string())
+                                    .unwrap_or_default();
+                            }
+                        }
+                    }
+                }
+                Some(("flowmodel", m)) => {
+                    if let Some(w) = app.flow.edit.as_mut() {
+                        for n in w.nodes.iter_mut() {
+                            if let pitwall_core::workflow::Step::Agent(a) = &mut n.step {
+                                a.model = m.to_string();
+                            }
+                        }
+                    }
+                }
                 Some(("bar", q)) => {
                     app.bar = Some(crate::app::CmdBar {
                         query: q.to_string(),
@@ -335,6 +356,14 @@ impl DevShot {
                             app.explain_diff();
                         }
                     }
+                    "workflows" => app.open_workflows(true),
+                    "newflow" => {
+                        app.open_workflows(true);
+                        app.new_workflow();
+                    }
+                    "flowrun" => app.run_workflow(1, false),
+                    "flowfit" => app.flow.refit(),
+                    "fakerun" => fake_run(app),
                     "pitwall" => {
                         fake_fleet(app);
                         self.fleet = true;
@@ -606,6 +635,38 @@ fn fake_fleet(app: &mut App) {
         }
     }
     app.pit_wall = true;
+}
+
+/// A finished run of the workflow on screen, without spending a model call.
+fn fake_run(app: &mut App) {
+    use pitwall_core::workflow::{Run, StepRun, StepState};
+    let Some(w) = app.flow.edit.clone() else { return };
+    let now = pitwall_core::now_unix();
+    let brief = "1. Lab ships a 2M-token context model, priced under the last one. https://example.com/a\n\
+                 2. Seed round for a terminal-first IDE closes at $12M. https://example.com/b\n\
+                 3. EU publishes the final text of its AI code of practice. https://example.com/c\n\
+                 4. Open-weights coder model tops two public benchmarks. https://example.com/d\n\
+                 5. Cloud GPU prices fall a third since summer. https://example.com/e";
+    let steps = w
+        .order_from(1)
+        .into_iter()
+        .map(|node| StepRun {
+            node,
+            state: StepState::Done,
+            output: if node == 1 { String::new() } else { brief.to_string() },
+            started: now - 140,
+            finished: now - 95,
+        })
+        .collect();
+    let run = Run {
+        id: 9999,
+        workflow: w.id.clone(),
+        started: now - 140,
+        finished: now - 95,
+        scheduled: true,
+        steps,
+    };
+    app.workflow_ran(run);
 }
 
 fn fake_stats(app: &mut App) {

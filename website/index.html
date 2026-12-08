@@ -25,6 +25,7 @@
   <nav class="nav-links">
     <a href="#loop">How it works</a>
     <a href="#safety">Safety</a>
+    <a href="#workflows">Workflows</a>
     <a href="#memory">Memory</a>
     <a href="#remotes">Remotes</a>
     <a href="#terminal">Terminal</a>
@@ -52,7 +53,7 @@
         </button>
         <a class="btn btn-ghost" href="https://github.com/jason-shen/pitwall">View on GitHub →</a>
       </div>
-      <p class="fine"><a class="version" href="https://github.com/jason-shen/pitwall/releases/tag/v0.4.4">v0.4.4</a> · macOS and Linux · Free and Apache 2.0 licensed</p>
+      <p class="fine"><a class="version" href="https://github.com/jason-shen/pitwall/releases/tag/v0.4.5">v0.4.5</a> · macOS and Linux · Free and Apache 2.0 licensed</p>
     </div>
 
     <div class="hero-shot">
@@ -224,6 +225,46 @@
   <span class="m">[message from agent reviewer]</span> Looks right. Two small
   notes on the cookie flags, left as comments.</pre>
     </div>
+  </section>
+
+  <section class="flows" id="workflows">
+    <div class="section-head">
+      <p class="kicker">Workflows</p>
+      <h2 class="big">Agents on a <span class="grad">schedule.</span></h2>
+      <p class="sub">Lay a workflow out on a canvas: a trigger, the agents that run one after another, and what happens to what they wrote. Every weekday at eight, a news brief lands as a notification. Each step runs without a window, reading files and the web and changing nothing, and hands its answer to the next.</p>
+    </div>
+
+    <div class="flow reveal">
+      <div class="fnode">
+        <div class="fhead">⚡ Trigger<em>✓ 2m ago</em></div>
+        <div class="fcard">
+          <div class="fsel">⏰ Schedule</div>
+          <div class="frow"><span>Daily</span> on <span>Weekdays</span> at <span>08:00</span></div>
+          <small>next run in 21h 58m</small>
+          <div class="frun">Run now ▷</div>
+        </div>
+      </div>
+      <div class="flink"></div>
+      <div class="fnode">
+        <div class="fhead">✦ Agent<em>✓ 2m ago</em></div>
+        <div class="fcard">
+          <p class="fprompt">Find news from the last day about AI and startups. Write the 5 most important items, one line each, with a link.</p>
+          <div class="frow"><span>▤ research</span><span>claude</span><span>sonnet</span></div>
+          <div class="frun">Run step ▷</div>
+        </div>
+      </div>
+      <div class="flink"></div>
+      <div class="fnode">
+        <div class="fhead">➤ Output<em>✓ 2m ago</em></div>
+        <div class="fcard">
+          <div class="fsel">🔔 Notification</div>
+          <div class="frow"><span class="ftitle">Morning brief</span></div>
+          <small>Sends the input when empty</small>
+          <div class="frun">Run ▷</div>
+        </div>
+      </div>
+    </div>
+    <p class="flow-note">Schedules fire from the pitwall daemon, so the window can be closed. Claude, Codex or Antigravity does the work, with the model you pick, and a step can write to a file instead of notifying you.</p>
   </section>
 
   <section class="memory" id="memory">

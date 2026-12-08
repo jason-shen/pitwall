@@ -326,6 +326,23 @@ async fn handle(d: &Arc<Daemon>, conn: &Arc<Conn>, req: Request) -> Result<Respo
             super::review::answer(d, &t, send, auto).await?;
             Response::Ok
         }
+        Request::Workflows => Response::Workflows(d.workflows.book()),
+        Request::SaveWorkflow(w) => {
+            d.workflows.save_workflow(w)?;
+            Response::Ok
+        }
+        Request::DeleteWorkflow { id } => {
+            d.workflows.delete(&id);
+            Response::Ok
+        }
+        Request::RunWorkflow { id, node, only } => {
+            super::workflow::start(d, &id, node, only, false)?;
+            Response::Ok
+        }
+        Request::StopWorkflow { id } => {
+            super::workflow::stop(d, &id)?;
+            Response::Ok
+        }
         Request::Messages { limit } => {
             let path = paths::audit_log();
             let list = tokio::task::spawn_blocking(move || super::audit::messages(&path, limit))

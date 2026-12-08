@@ -20,6 +20,7 @@ mod messages;
 mod pitwall;
 mod tiller;
 mod tour;
+pub mod workflows;
 
 pub use tour::Onboard;
 
@@ -61,6 +62,7 @@ pub(crate) enum Action {
     ShowReview(String),
     /// Show the pit wall, or go back to the cards.
     PitWall(bool),
+    Workflows(bool),
     /// Notes on what each change in the open diff does.
     Explain,
     ToggleDiffNotes,
@@ -470,6 +472,9 @@ fn shortcuts(ctx: &egui::Context, app: &mut App, acts: &mut Vec<Action>) {
     }
     if k("pit_wall") {
         acts.push(Action::PitWall(!app.pit_wall));
+    }
+    if k("workflows") {
+        acts.push(Action::Workflows(!app.flow.open));
     }
     if k("show_changes") {
         app.toggle_child(Child::Changes);
@@ -1484,33 +1489,46 @@ fn tab_strip(ui: &mut Ui, app: &App, strip: Rect, acts: &mut Vec<Action>) {
         app.project.as_deref(),
         Some(crate::remote::SSH_PROJECT | crate::tiller::TILLER_PROJECT)
     );
-    let wall = tr("◉ Pit wall");
-    let w = ui
-        .painter()
-        .layout_no_wrap(wall.to_string(), FontId::proportional(12.5), TEXT)
-        .size()
-        .x
-        + ui.spacing().button_padding.x * 2.0
-        + 4.0;
-    let r = Rect::from_min_max(
-        pos2(right - w, strip.center().y - 12.0),
-        pos2(right, strip.center().y + 12.0),
-    );
-    right = r.left() - 4.0;
-    let b = ui.put(
-        r,
-        egui::Button::selectable(app.pit_wall, RichText::new(wall).size(12.5))
-            .wrap_mode(egui::TextWrapMode::Extend),
-    );
-    if b
-        .on_hover_text(format!(
-            "{}   {}",
+    // Both full-stage views, workflows first so the pit wall stays at the end.
+    for (text, on, key, hover, act) in [
+        (
+            tr("◉ Pit wall"),
+            app.pit_wall,
+            "pit_wall",
             tr("Every agent in every project at a glance"),
-            crate::keys::hint("pit_wall")
-        ))
-        .clicked()
-    {
-        acts.push(Action::PitWall(!app.pit_wall));
+            Action::PitWall(!app.pit_wall),
+        ),
+        (
+            tr("⟿ Workflows"),
+            app.flow.open,
+            "workflows",
+            tr("Agents that run on a schedule and send you what they wrote"),
+            Action::Workflows(!app.flow.open),
+        ),
+    ] {
+        let w = ui
+            .painter()
+            .layout_no_wrap(text.to_string(), FontId::proportional(12.5), TEXT)
+            .size()
+            .x
+            + ui.spacing().button_padding.x * 2.0
+            + 4.0;
+        let r = Rect::from_min_max(
+            pos2(right - w, strip.center().y - 12.0),
+            pos2(right, strip.center().y + 12.0),
+        );
+        right = r.left() - 4.0;
+        let b = ui.put(
+            r,
+            egui::Button::selectable(on, RichText::new(text).size(12.5))
+                .wrap_mode(egui::TextWrapMode::Extend),
+        );
+        if b
+            .on_hover_text(format!("{hover}   {}", crate::keys::hint(key)))
+            .clicked()
+        {
+            acts.push(act);
+        }
     }
     for (label, child, key) in if ssh { vec![] } else { vec![
         (tr("▤ Files").to_string(), Child::Files, "show_files"),
@@ -2548,6 +2566,11 @@ fn stage(ui: &mut Ui, app: &mut App, accent: Color32, acts: &mut Vec<Action>) {
     if app.pit_wall {
         let mut c = ui.new_child(egui::UiBuilder::new().id_salt("pit-wall").max_rect(rect));
         pitwall::draw(&mut c, app, rect, acts);
+        return;
+    }
+    if app.flow.open {
+        let mut c = ui.new_child(egui::UiBuilder::new().id_salt("workflows").max_rect(rect));
+        workflows::draw(&mut c, app, rect, acts);
         return;
     }
     if app.cards.is_empty() {
@@ -5454,10 +5477,13 @@ fn bar_options(app: &App, bar: &CmdBar) -> Vec<BarOpt> {
             });
         }
     }
-    let cmds: [(&str, &str, BarFn); 13] = [
+    let cmds: [(&str, &str, BarFn); 14] = [
         (tr("New agent"), "✦", |_, a| a.push(Action::NewAgent)),
         (tr("Pit wall: every agent at a glance"), "◉", |app, a| {
             a.push(Action::PitWall(!app.pit_wall))
+        }),
+        (tr("Workflows: agents on a schedule"), "⟿", |app, a| {
+            a.push(Action::Workflows(!app.flow.open))
         }),
         (tr("New terminal"), "❯", |app, a| {
             a.push(new_terminal_action(app))
@@ -6368,7 +6394,7 @@ pub(crate) fn apply(app: &mut App, a: Action) {
             | Action::ShowMain(_)
             | Action::ToggleChild(_)
     ) {
-        app.pit_wall = false;
+        app.leave_boards();
     }
     match a {
         Action::Remember {
@@ -6380,7 +6406,13 @@ pub(crate) fn apply(app: &mut App, a: Action) {
         Action::EditMemory(id, e) => app.edit_memory(id, e),
         Action::SendMessage(to, text) => app.send_message(to, text),
         Action::ShowReview(id) => app.show_review(&id),
-        Action::PitWall(on) => app.pit_wall = on,
+        Action::PitWall(on) => {
+            if on {
+                app.leave_boards();
+            }
+            app.pit_wall = on;
+        }
+        Action::Workflows(on) => app.open_workflows(on),
         Action::Explain => app.explain_diff(),
         Action::ToggleDiffNotes => app.settings.diff_notes = !app.settings.diff_notes,
         Action::ForgetMemory(id) => app.forget_memory(id),

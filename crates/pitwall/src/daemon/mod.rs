@@ -12,6 +12,7 @@ pub mod review;
 pub mod server;
 pub mod snapshot;
 pub mod task;
+pub mod workflow;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -60,6 +61,7 @@ pub struct Daemon {
     naming: Mutex<HashMap<String, oneshot::Sender<Option<String>>>>,
     /// Project memory; None when it's turned off or its database won't open.
     pub memory: Option<Arc<memory::Keeper>>,
+    pub workflows: workflow::Keeper,
 }
 
 impl Daemon {
@@ -93,6 +95,7 @@ impl Daemon {
             namers: Default::default(),
             naming: Default::default(),
             memory,
+            workflows: workflow::Keeper::load(paths::workflows()),
         }
     }
 
@@ -112,6 +115,18 @@ impl Daemon {
         // A window that's gone fails the send.
         namers.retain(|_, tx| tx.send(ServerFrame::Push(p.clone())).is_ok());
         !namers.is_empty()
+    }
+
+    /// Through an open window, which posts it as Pitwall.app, or the
+    /// system's own way when none is open.
+    pub fn notify(&self, title: String, body: String) {
+        let p = Push::WorkflowNotify {
+            title: title.clone(),
+            body: body.clone(),
+        };
+        if !self.tell_namers(p) {
+            workflow::notify_system(&title, &body);
+        }
     }
 
     /// Ask the open windows what to call the branch for terminal `id`'s
@@ -949,6 +964,7 @@ pub async fn run() -> Result<()> {
     );
 
     tokio::spawn(ticker(d.clone()));
+    tokio::spawn(workflow::ticker(d.clone()));
     {
         let d = d.clone();
         let saved = d.load_saved();

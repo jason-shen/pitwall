@@ -738,7 +738,9 @@ impl App {
             | Push::Message { .. }
             | Push::AskWorktreeName { .. }
             | Push::WorktreeNamed { .. }
-            | Push::MemoryChanged { .. } => {}
+            | Push::MemoryChanged { .. }
+            | Push::WorkflowRun(_)
+            | Push::WorkflowNotify { .. } => {}
         }
     }
 

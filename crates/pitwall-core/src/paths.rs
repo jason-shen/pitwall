@@ -88,6 +88,9 @@ pub fn audit_log() -> PathBuf {
 pub fn runbooks() -> PathBuf {
     home().join("runbooks")
 }
+pub fn workflows() -> PathBuf {
+    home().join("workflows.json")
+}
 pub fn daemon_log() -> PathBuf {
     home().join("daemon.log")
 }

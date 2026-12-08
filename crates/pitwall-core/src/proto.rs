@@ -656,6 +656,23 @@ pub enum Request {
     Messages {
         limit: usize,
     },
+    /// Every workflow, its recent runs and when each fires next.
+    Workflows,
+    /// Adds the workflow, or replaces the one with its id.
+    SaveWorkflow(crate::workflow::Workflow),
+    DeleteWorkflow {
+        id: String,
+    },
+    /// Run the workflow from `node`, or only that step when `only`, fed what
+    /// the steps before it wrote last time. Answers `Ok` once started.
+    RunWorkflow {
+        id: String,
+        node: u32,
+        only: bool,
+    },
+    StopWorkflow {
+        id: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -692,6 +709,7 @@ pub enum Response {
     Memories(Vec<Memory>),
     Memory(Memory),
     Messages(Vec<AgentMessage>),
+    Workflows(crate::workflow::Book),
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -751,6 +769,14 @@ pub enum Push {
     /// A project's memories changed ("" for the ones every project shares).
     MemoryChanged {
         project: String,
+    },
+    /// A workflow run started, moved on a step or finished.
+    WorkflowRun(crate::workflow::Run),
+    /// A workflow's output step asks for a notification. Pushed when a
+    /// window is open to post it; the daemon posts it itself otherwise.
+    WorkflowNotify {
+        title: String,
+        body: String,
     },
 }
 

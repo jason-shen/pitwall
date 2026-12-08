@@ -25,6 +25,7 @@
   <nav class="nav-links">
     <a href="#loop">工作流程</a>
     <a href="#safety">安全</a>
+    <a href="#workflows">工作流</a>
     <a href="#memory">记忆</a>
     <a href="#remotes">远程</a>
     <a href="#terminal">终端</a>
@@ -52,7 +53,7 @@
         </button>
         <a class="btn btn-ghost" href="https://github.com/jason-shen/pitwall">在 GitHub 上查看 →</a>
       </div>
-      <p class="fine"><a class="version" href="https://github.com/jason-shen/pitwall/releases/tag/v0.4.4">v0.4.4</a> · macOS 和 Linux · 免费，Apache 2.0 许可</p>
+      <p class="fine"><a class="version" href="https://github.com/jason-shen/pitwall/releases/tag/v0.4.5">v0.4.5</a> · macOS 和 Linux · 免费，Apache 2.0 许可</p>
     </div>
 
     <div class="hero-shot">
@@ -224,6 +225,46 @@
   <span class="m">[message from agent reviewer]</span> 看起来没问题。cookie 的
   标志位有两处小意见，已经留言了。</pre>
     </div>
+  </section>
+
+  <section class="flows" id="workflows">
+    <div class="section-head">
+      <p class="kicker">工作流</p>
+      <h2 class="big">让智能体<span class="grad">按时开工。</span></h2>
+      <p class="sub">在画布上摆好一个工作流：一个触发，一个接一个运行的智能体，再定好它们写的内容送去哪。每个工作日早上八点，一份新闻简报以通知的形式送到。每一步都在后台运行，只读文件和网页，不改任何东西，并把回答交给下一步。</p>
+    </div>
+
+    <div class="flow reveal">
+      <div class="fnode">
+        <div class="fhead">⚡ 触发<em>✓ 2 分钟前</em></div>
+        <div class="fcard">
+          <div class="fsel">⏰ 定时</div>
+          <div class="frow"><span>按天</span> · <span>工作日</span> · <span>08:00</span></div>
+          <small>下次运行 21 小时 58 分后</small>
+          <div class="frun">立即运行 ▷</div>
+        </div>
+      </div>
+      <div class="flink"></div>
+      <div class="fnode">
+        <div class="fhead">✦ 智能体<em>✓ 2 分钟前</em></div>
+        <div class="fcard">
+          <p class="fprompt">找出过去一天关于 AI 和创业公司的新闻。写出最重要的 5 条，每条一行，附上链接。</p>
+          <div class="frow"><span>▤ research</span><span>claude</span><span>sonnet</span></div>
+          <div class="frun">运行这一步 ▷</div>
+        </div>
+      </div>
+      <div class="flink"></div>
+      <div class="fnode">
+        <div class="fhead">➤ 输出<em>✓ 2 分钟前</em></div>
+        <div class="fcard">
+          <div class="fsel">🔔 通知</div>
+          <div class="frow"><span class="ftitle">晨间简报</span></div>
+          <small>为空时发送输入内容</small>
+          <div class="frun">运行 ▷</div>
+        </div>
+      </div>
+    </div>
+    <p class="flow-note">计划由 pitwall 守护进程触发，所以窗口关着也照样运行。由 Claude、Codex 或 Antigravity 干活，模型由你挑；输出也可以写进文件，不发通知。</p>
   </section>
 
   <section class="memory" id="memory">

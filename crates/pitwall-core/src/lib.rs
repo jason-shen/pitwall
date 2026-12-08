@@ -23,6 +23,7 @@ pub mod tiller;
 pub mod tiller_rtc;
 pub mod tree;
 pub mod wire;
+pub mod workflow;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

@@ -398,6 +398,10 @@ pub enum Reply {
     },
     Messages(Result<Vec<AgentMessage>, String>),
     Explained(PathBuf, Result<usize, String>),
+    Workflows(Result<pitwall_core::workflow::Book, String>),
+    WorkflowFailed(String),
+    /// A save, or a save and a run, came back.
+    WorkflowSaved(Result<(), String>),
 }
 
 /// A project's memories, from the daemon.
@@ -729,6 +733,8 @@ pub struct App {
     pub review_asks: Vec<ReviewAsk>,
     /// The pit wall shows in place of the cards.
     pub pit_wall: bool,
+    /// The workflows, and the canvas that edits them.
+    pub flow: crate::views::workflows::FlowUi,
     /// Notes on diffs, by the folder the diff is of.
     pub diff_notes: HashMap<PathBuf, DiffNotes>,
     /// Folders whose changes are being explained.
@@ -946,6 +952,7 @@ impl App {
             messages: None,
             review_asks: vec![],
             pit_wall: false,
+            flow: Default::default(),
             diff_notes: HashMap::new(),
             explaining: HashSet::new(),
             activity: VecDeque::new(),
@@ -1197,7 +1204,7 @@ impl App {
     /// Switch the focused card to `c` on the same task, or back to the
     /// terminal if it's already showing.
     pub fn toggle_child(&mut self, c: Child) {
-        self.pit_wall = false;
+        self.leave_boards();
         let Some(t) = self.target().cloned() else {
             return;
         };
@@ -1224,9 +1231,17 @@ impl App {
         self.show(Target { item, child: c });
     }
 
+    /// The pit wall and the workflows give the stage back to the cards.
+    pub fn leave_boards(&mut self) {
+        self.pit_wall = false;
+        if self.flow.open {
+            self.open_workflows(false);
+        }
+    }
+
     /// Show a task's terminal, switching project if it lives in another.
     pub fn open_item(&mut self, id: &str) {
-        self.pit_wall = false;
+        self.leave_boards();
         if let Some(p) = self.tasks.get(id).map(|t| self.project_of(t)) {
             if self.project.as_deref() != Some(p.as_str()) {
                 self.project = Some(p);
@@ -2275,6 +2290,34 @@ impl App {
         });
     }
 
+    /// Requests one after another on the same connection, so the second
+    /// sees what the first did. The daemon runs each request as it comes,
+    /// so two sent at once can be handled in either order. `f` gets the
+    /// first error, or the last answer.
+    pub fn call_seq<F>(&self, reqs: Vec<Request>, f: F)
+    where
+        F: FnOnce(Result<Response, String>) -> Option<Reply> + Send + 'static,
+    {
+        let Some(client) = self.client.clone() else {
+            return;
+        };
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn(async move {
+            let mut last = Err("nothing to send".to_string());
+            for req in reqs {
+                last = client.call(req).await.map_err(|e| format!("{e:#}"));
+                if last.is_err() {
+                    break;
+                }
+            }
+            if let Some(reply) = f(last) {
+                let _ = tx.send(Ev::Reply(reply));
+                ctx.request_repaint();
+            }
+        });
+    }
+
     pub fn refresh_git_now(&mut self) {
         self.last_git = Instant::now() - Duration::from_secs(60);
         self.git_inflight = false;
@@ -2925,6 +2968,14 @@ impl App {
                     m.dirty = true;
                 }
             }
+            Push::WorkflowRun(r) => self.workflow_ran(r),
+            // You asked for it in the workflow, so it's posted even when
+            // pitwall is in front, where macOS may keep it to the list.
+            Push::WorkflowNotify { title, body } => {
+                let short: String = body.chars().take(120).collect();
+                self.notify(format!("{title}: {short}"), false);
+                notify_system(&title, &body);
+            }
         }
     }
 
@@ -3251,6 +3302,9 @@ impl App {
                 self.leftovers_running = false;
                 self.leftovers = v.into_iter().map(|(p, repo, l)| (p, (repo, l))).collect();
             }
+            Reply::Workflows(r) => self.got_workflows(r),
+            Reply::WorkflowFailed(e) => self.notify(e, true),
+            Reply::WorkflowSaved(r) => self.workflow_saved(r),
             Reply::Explained(dir, r) => {
                 self.explaining.remove(&dir);
                 match r {
@@ -4155,7 +4209,7 @@ impl App {
 
     /// Open `path` under `item` in whichever editor the settings pick.
     pub fn open_path(&mut self, item: String, path: PathBuf, line: Option<usize>) {
-        self.pit_wall = false;
+        self.leave_boards();
         let rel = path
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
