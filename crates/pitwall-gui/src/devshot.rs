@@ -1,6 +1,7 @@
 //! Debug builds only: `PITWALL_SHOT=/tmp/shot` steps through the screens listed in
-//! `PITWALL_SHOT_STEPS` (empty, terminal, changes, files, memory, messages, open:<id>, reviewask:<id>, askbranch:<dir>, file:<path>, bar[:query], settings, newagent, approval, toast, join:<pane>:<tab>, separate:<pane>, connect:<hosts>, fleet:<hosts>:<command>, addremote:<addr>[:<name>], saveremote, group:<name>, move:<remote>:<group>, remove:<remote>, projects, remotes, keystab, tillertab, tillerform, tillerlocal:<helper>, tilleropen:<session>, termfile:<path>, closefile, welcome, tour:<n>, lang:<code>, keypw:<pw>, addkey:<name>:<service>:<secret>, reveal:<pw>, startreview, auto, drop:<path>, split, select, size:WxH, pitwall, explain, wait:<secs>, workflows, newflow, flowprompt:<text>, flowmodel:<model>, flowfit, flowrun, fakerun), saves a BMP of the
-//! window after each, then quits. Lets UI changes be checked without screen
+//! `PITWALL_SHOT_STEPS` (empty, terminal, changes, files, memory, messages, open:<id>, reviewask:<id>, askbranch:<dir>, file:<path>, bar[:query], settings, newagent, approval, toast, join:<pane>:<tab>, separate:<pane>, connect:<hosts>, fleet:<hosts>:<command>, addremote:<addr>[:<name>], saveremote, group:<name>, move:<remote>:<group>, remove:<remote>, projects, remotes, keystab, tillertab, tillerform, tillerlocal:<helper>, tilleropen:<session>, screen:<host>, screendemo, screenoff, screenpoint:<x>:<y>, screensize:WxH, screenclose, scheme:<name>, termfile:<path>, closefile, welcome, tour:<n>, lang:<code>, keypw:<pw>, addkey:<name>:<service>:<secret>, reveal:<pw>, startreview, auto, drop:<path>, split, select, size:WxH, pitwall, explain, wait:<secs>, workflows, newflow, flowprompt:<text>, flowmodel:<model>, flowfit, flowrun, fakerun), saves a BMP of the
+//! window after each, then quits. Steps starting `screen` shoot the newest
+//! screen viewer's window instead. Lets UI changes be checked without screen
 //! recording permission.
 
 use std::time::{Duration, Instant};
@@ -233,6 +234,33 @@ impl DevShot {
                     }];
                 }
                 Some(("tilleropen", session)) => app.tiller_open("local", session),
+                Some(("screen", host)) => {
+                    if app.tiller.screens.is_empty() {
+                        app.tiller_screen(host);
+                    }
+                }
+                Some(("screenpoint", xy)) => {
+                    if let (Some(v), Some((x, y))) = (app.tiller.screens.last(), xy.split_once(':'))
+                    {
+                        if let (Some(s), Ok(x), Ok(y)) =
+                            (&v.lock().unwrap().screen, x.parse(), y.parse())
+                        {
+                            s.input(&pitwall_core::tiller_screen::Input::Move { x, y });
+                        }
+                    }
+                }
+                Some(("screensize", wh)) => {
+                    let id = app.tiller.screens.last().map(|v| v.lock().unwrap().id);
+                    if let (Some(id), Some((w, h))) = (id, wh.split_once('x')) {
+                        if let (Ok(w), Ok(h)) = (w.parse::<f32>(), h.parse::<f32>()) {
+                            ctx.send_viewport_cmd_to(
+                                id,
+                                egui::ViewportCommand::InnerSize(egui::vec2(w, h)),
+                            );
+                        }
+                    }
+                }
+                Some(("scheme", name)) => app.settings.scheme = name.to_string(),
                 Some(("group", name)) => {
                     app.new_group();
                     if let Some((old, _)) = app.renaming_group.clone() {
@@ -396,6 +424,23 @@ impl DevShot {
                         app.settings.sidebar_tab = crate::settings::SidebarTab::Tiller;
                     }
                     "tillerform" => app.tiller.form = Some(String::new()),
+                    "screendemo" => {
+                        if app.tiller.screens.is_empty() {
+                            app.tiller_screen_demo();
+                        }
+                    }
+                    "screenoff" => {
+                        if let Some(v) = app.tiller.screens.last() {
+                            v.lock().unwrap().control = false;
+                        }
+                    }
+                    "screenclose" => {
+                        if let Some(v) = app.tiller.screens.last() {
+                            if let Some(s) = &v.lock().unwrap().screen {
+                                s.close();
+                            }
+                        }
+                    }
                     "terminal" => {
                         app.bar = None;
                         app.new_form = None;
@@ -498,12 +543,20 @@ grep -c "warning" build.log | xargs -I{} echo "{} warnings""##
         let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.waiting = Some(done.clone());
         let path = format!("{}-{name}.bmp", self.prefix);
-        ctx.request_screenshot(move |img| {
+        let shot = move |img: std::sync::Arc<egui::ColorImage>| {
             if let Err(e) = save_bmp(&path, &img) {
                 eprintln!("devshot: {path}: {e}");
             }
             done.store(true, std::sync::atomic::Ordering::Relaxed);
-        });
+        };
+        let viewer = app.tiller.screens.last().map(|v| v.lock().unwrap().id);
+        match viewer.filter(|_| name.starts_with("screen")) {
+            Some(id) => ctx.send_viewport_cmd_to(
+                id,
+                egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(shot)),
+            ),
+            None => ctx.request_screenshot(shot),
+        }
     }
 }
 

@@ -4,9 +4,9 @@
 //!
 //! The wire format is Tiller's docs/PROTOCOL.md: frames of `len u32 BE`
 //! (kind byte + payload), `kind`, payload. JSON frames carry requests,
-//! responses and events; PANE_OUT/PANE_IN carry raw terminal bytes. Over SSH
-//! the link is the stdin/stdout of `tillerd stdio` on the host; over WebRTC
-//! (see [crate::tiller_rtc]) it's a DataChannel carrying the same bytes.
+//! responses and events; PANE_OUT/PANE_IN carry raw terminal bytes. Over
+//! iroh (see [crate::tiller_iroh]) the link is one QUIC stream; over SSH it's
+//! the stdin/stdout of `tillerd stdio` on the host.
 
 use std::collections::HashMap;
 use std::process::Stdio;
@@ -20,15 +20,17 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
 
+pub use crate::tiller_iroh::Route;
+
 pub const KIND_JSON: u8 = 0x01;
 pub const KIND_PANE_OUT: u8 = 0x02;
 pub const KIND_PANE_IN: u8 = 0x03;
 pub const KIND_PING: u8 = 0x05;
 pub const KIND_PONG: u8 = 0x06;
-const MAX_FRAME: usize = 16 << 20;
+pub(crate) const MAX_FRAME: usize = 16 << 20;
 
-/// What the phone app runs over SSH: tillerd from ~/.local/bin, where its
-/// console installs it, or from PATH.
+/// What runs over SSH: tillerd from ~/.local/bin, where the deploy puts it,
+/// or from PATH.
 pub const DEFAULT_HELPER: &str = r#"if [ -x "$HOME/.local/bin/tillerd" ]; then exec "$HOME/.local/bin/tillerd" stdio; else exec tillerd stdio; fi"#;
 
 /// A Tiller host as pitwall keeps it.
@@ -38,6 +40,8 @@ pub struct TillerHost {
     pub name: String,
     /// tillerd's host id, so pairing the same host again updates it.
     pub host_id: String,
+    /// The host's iroh address (`EndpointAddr` as JSON), from its pairing code.
+    pub addr: String,
     pub ssh_host: String,
     pub ssh_port: u16,
     pub ssh_user: String,
@@ -46,18 +50,18 @@ pub struct TillerHost {
     /// tillerd on this machine: run the helper directly, no SSH.
     pub local: bool,
     pub transport: Transport,
-    /// Its pairing (kept apart, see [save_pairing]) has a WebRTC route.
-    pub webrtc: bool,
 }
 
-/// How to reach a host. Auto tries SSH and falls back to WebRTC, as the phone does.
+/// How to reach a host. Auto uses iroh when the host is paired for it and
+/// falls back to SSH.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Transport {
     #[default]
     Auto,
     Ssh,
-    Webrtc,
+    #[serde(alias = "webrtc")]
+    Iroh,
 }
 
 impl Transport {
@@ -65,7 +69,7 @@ impl Transport {
         match self {
             Transport::Auto => "auto",
             Transport::Ssh => "ssh",
-            Transport::Webrtc => "webrtc",
+            Transport::Iroh => "iroh",
         }
     }
 
@@ -73,96 +77,43 @@ impl Transport {
         match s {
             "auto" => Some(Transport::Auto),
             "ssh" => Some(Transport::Ssh),
-            "webrtc" => Some(Transport::Webrtc),
+            "iroh" | "webrtc" => Some(Transport::Iroh),
             _ => None,
         }
     }
 }
 
-/// What WebRTC needs from the pairing code. It's kept out of the settings file
-/// (see [save_pairing]) because the secret is a login to the host.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[serde(default)]
-pub struct Pairing {
-    /// Base64, as in the pairing code.
-    pub secret: String,
-    /// The signalling server's URL.
-    pub signal: String,
-    pub relay: Option<Relay>,
-    pub ice: Vec<IceServer>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[serde(default)]
-pub struct Relay {
-    pub ntfy: String,
-    pub token: String,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[serde(default)]
-pub struct IceServer {
-    pub urls: Vec<String>,
-    pub username: String,
-    pub credential: String,
-}
-
-impl Pairing {
-    pub fn has_route(&self) -> bool {
-        !self.secret.is_empty() && (!self.signal.is_empty() || self.relay.as_ref().is_some_and(|r| !r.ntfy.is_empty()))
-    }
-}
-
-fn pairings_path() -> std::path::PathBuf {
-    crate::paths::home().join("tiller-pairings.json")
-}
-
-fn load_pairings() -> HashMap<String, Pairing> {
-    std::fs::read(pairings_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
-}
-
-fn write_pairings(all: &HashMap<String, Pairing>) -> Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let path = pairings_path();
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension("json.new");
-    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
-    f.write_all(&serde_json::to_vec_pretty(all)?)?;
-    std::fs::rename(&tmp, &path)?;
-    Ok(())
-}
-
-pub fn load_pairing(host_id: &str) -> Option<Pairing> {
-    load_pairings().remove(host_id)
-}
-
-/// Keeps a host's pairing in ~/.pitwall/tiller-pairings.json, readable only
-/// by you, where the Tiller cards' own processes can load it by host id.
-pub fn save_pairing(host_id: &str, p: &Pairing) -> Result<()> {
-    let mut all = load_pairings();
-    all.insert(host_id.to_string(), p.clone());
-    write_pairings(&all)
-}
-
-pub fn remove_pairing(host_id: &str) {
-    let mut all = load_pairings();
-    if all.remove(host_id).is_some() {
-        let _ = write_pairings(&all);
-    }
-}
-
 impl TillerHost {
+    /// From a pairing code. The code itself is only good for [Link::pair].
+    pub fn from_ticket(t: &crate::tiller_iroh::Ticket) -> TillerHost {
+        let (ssh_host, ssh_port, ssh_user) = t.ssh.clone().unwrap_or_default();
+        TillerHost {
+            name: if t.name.is_empty() { t.host_id.clone() } else { t.name.clone() },
+            host_id: t.host_id.clone(),
+            addr: t.addr.clone(),
+            ssh_host,
+            ssh_port,
+            ssh_user,
+            ..Default::default()
+        }
+    }
+
+    fn iroh(&self) -> bool {
+        !self.addr.is_empty() && self.transport != Transport::Ssh
+    }
+
+    fn ssh(&self) -> bool {
+        !self.ssh_host.is_empty() && self.transport != Transport::Iroh
+    }
+
     /// How the host is reached, for the host list.
     pub fn route_label(&self) -> String {
         if self.local {
             return self.ssh_target();
         }
-        match (self.ssh_host.is_empty(), self.webrtc, self.transport) {
-            (_, true, Transport::Webrtc) | (true, true, _) => "WebRTC".into(),
-            (false, true, Transport::Auto) => format!("{} · WebRTC", self.ssh_target()),
+        match (self.iroh(), self.ssh()) {
+            (true, true) => format!("iroh · {}", self.ssh_target()),
+            (true, false) => "iroh".into(),
             _ => self.ssh_target(),
         }
     }
@@ -198,7 +149,6 @@ impl TillerHost {
             "-T".into(),
             "-o".into(),
             "ServerAliveInterval=15".into(),
-            // ssh's default waits on the OS (over a minute) before WebRTC gets a turn.
             "-o".into(),
             "ConnectTimeout=10".into(),
             "-p".into(),
@@ -211,37 +161,6 @@ impl TillerHost {
         a.push(self.helper().to_string());
         a
     }
-}
-
-/// Reads the pairing code tillerd's console shows ("Copy pairing JSON"). It
-/// needs an SSH address, a WebRTC route (relay or signalling), or both.
-pub fn parse_pairing(text: &str) -> Result<(TillerHost, Pairing)> {
-    let v: Value = serde_json::from_str(text.trim()).context("not JSON")?;
-    if v["v"] != 1 || !v["host_id"].is_string() {
-        bail!("not a Tiller pairing code");
-    }
-    let s = |v: &Value| v.as_str().unwrap_or_default().to_string();
-    let pairing = Pairing {
-        secret: s(&v["secret"]),
-        signal: s(&v["signal"]),
-        relay: v["relay"]["ntfy"].as_str().filter(|n| !n.is_empty()).map(|n| Relay { ntfy: n.into(), token: s(&v["relay"]["token"]) }),
-        ice: serde_json::from_value(v["ice"].clone()).unwrap_or_default(),
-    };
-    let ssh = &v["ssh"];
-    let host = s(&ssh["host"]);
-    if host.is_empty() && !pairing.has_route() {
-        bail!("this pairing code has no SSH address or WebRTC route; in the tillerd console, set an SSH address or turn on the relay under Pair a phone");
-    }
-    let h = TillerHost {
-        name: v["name"].as_str().filter(|n| !n.is_empty()).map(String::from).unwrap_or_else(|| host.clone()),
-        host_id: s(&v["host_id"]),
-        ssh_host: host,
-        ssh_port: ssh["port"].as_u64().unwrap_or(22) as u16,
-        ssh_user: s(&ssh["user"]),
-        webrtc: pairing.has_route(),
-        ..Default::default()
-    };
-    Ok((h, pairing))
 }
 
 /// Something the host sent that isn't a reply.
@@ -263,45 +182,49 @@ pub struct Link {
     /// Why the link ended, once it has.
     closed: Arc<Mutex<Option<String>>>,
     _child: Option<Arc<tokio::sync::Mutex<tokio::process::Child>>>,
+    via: Via,
+}
+
+#[derive(Clone)]
+enum Via {
+    /// A byte stream we know nothing about, or tillerd on this machine.
+    Other,
+    Ssh,
+    /// Weak, so the route can be read without keeping the connection open.
+    Iroh(iroh::endpoint::WeakConnectionHandle),
 }
 
 impl Link {
-    /// Connects the way the host's transport says. Auto tries SSH first and
-    /// falls back to WebRTC on any SSH failure: in batch mode a server that
-    /// wants a password fails, and WebRTC needs none.
+    /// Connects the way the host's transport says. Auto goes over iroh when
+    /// the host is paired for it, and tries SSH if that fails.
     pub async fn connect(h: &TillerHost, batch: bool) -> Result<(Link, mpsc::UnboundedReceiver<Incoming>)> {
         if h.local {
             return Link::connect_ssh(h, batch).await;
         }
-        let pairing = Some(&h.host_id).filter(|id| !id.is_empty()).and_then(|id| load_pairing(id)).filter(Pairing::has_route);
-        let try_ssh = h.transport != Transport::Webrtc && !h.ssh_host.is_empty();
-        let try_rtc = h.transport != Transport::Ssh && pairing.is_some();
-        let ssh_err = if try_ssh {
-            match Link::connect_ssh(h, batch).await {
-                Ok(l) => return Ok(l),
-                Err(e) if !try_rtc => return Err(e),
-                Err(e) => Some(e),
-            }
-        } else {
-            None
-        };
-        let Some(p) = pairing else {
-            bail!("{} has no WebRTC route; paste its pairing code again after turning on the relay or signalling in the tillerd console", h.name);
-        };
-        match Link::connect_webrtc(&p, &h.host_id).await {
-            Ok(l) => Ok(l),
-            Err(e) => match ssh_err {
-                Some(s) => Err(anyhow!("SSH: {s:#}\nWebRTC: {e:#}")),
-                None => Err(e),
+        match (h.iroh(), h.ssh()) {
+            (true, false) => Link::connect_iroh(h, "").await,
+            (false, true) => Link::connect_ssh(h, batch).await,
+            (true, true) => match Link::connect_iroh(h, "").await {
+                Ok(l) => Ok(l),
+                Err(e) => Link::connect_ssh(h, batch).await.map_err(|s| anyhow!("iroh: {e:#}\nSSH: {s:#}")),
             },
+            (false, false) => bail!("{} has no address; paste a new pairing code from `tillerd pair` on it", h.name),
         }
     }
 
-    pub async fn connect_webrtc(p: &Pairing, host_id: &str) -> Result<(Link, mpsc::UnboundedReceiver<Incoming>)> {
-        let stream = crate::tiller_rtc::open(p, host_id).await?;
-        let (r, w) = tokio::io::split(stream);
-        let (link, rx) = Link::over(r, w);
-        link.hello().await.context("WebRTC connected but tillerd didn't answer")?;
+    /// Redeems a pairing code: the host trusts this install from then on.
+    pub async fn pair(h: &TillerHost, code: &str) -> Result<(Link, mpsc::UnboundedReceiver<Incoming>)> {
+        if code.is_empty() {
+            bail!("the pairing code has no code in it");
+        }
+        Link::connect_iroh(h, code).await
+    }
+
+    async fn connect_iroh(h: &TillerHost, pair: &str) -> Result<(Link, mpsc::UnboundedReceiver<Incoming>)> {
+        let (conn, r, w) = crate::tiller_iroh::open(&h.addr).await?;
+        let (mut link, rx) = Link::over(r, w);
+        link.via = Via::Iroh(conn.weak_handle());
+        link.hello_with(pair).await?;
         Ok((link, rx))
     }
 
@@ -344,6 +267,9 @@ impl Link {
         });
         let (mut link, rx) = Link::over(stdout, stdin);
         link._child = Some(Arc::new(tokio::sync::Mutex::new(child)));
+        if !h.local {
+            link.via = Via::Ssh;
+        }
         match link.hello().await {
             Ok(_) => Ok((link, rx)),
             Err(e) => {
@@ -388,16 +314,31 @@ impl Link {
             }
         });
 
-        let link = Link { out, pending, next: Arc::new(AtomicU64::new(1)), closed, _child: None };
+        let link = Link { out, pending, next: Arc::new(AtomicU64::new(1)), closed, _child: None, via: Via::Other };
         (link, in_rx)
     }
 
+    /// How this link reaches the host right now. None for tillerd on this
+    /// machine, and over iroh until a path is picked or once it has closed.
+    pub fn route(&self) -> Option<Route> {
+        match &self.via {
+            Via::Other => None,
+            Via::Ssh => Some(Route::Ssh),
+            Via::Iroh(weak) => Route::of(&weak.upgrade()?),
+        }
+    }
+
     pub async fn hello(&self) -> Result<Value> {
-        self.call(
-            "hello",
-            json!({"client": "pitwall", "version": crate::VERSION, "last_seq": 0, "foreground": true}),
-        )
-        .await
+        self.hello_with("").await
+    }
+
+    /// Hello, with a pairing code when this install isn't trusted yet.
+    async fn hello_with(&self, pair: &str) -> Result<Value> {
+        let mut p = json!({"client": "pitwall", "version": crate::VERSION, "last_seq": 0, "foreground": true});
+        if !pair.is_empty() {
+            p["pair"] = pair.into();
+        }
+        self.call("hello", p).await
     }
 
     /// One request; fails after 30 s.
@@ -542,23 +483,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pairing_codes() {
-        let (h, p) = parse_pairing(r#"{"v":1,"name":"box","host_id":"abc","secret":"s","ssh":{"host":"100.64.0.5","port":2222,"user":"jo"}}"#).unwrap();
+    fn hosts_from_tickets() {
+        let t = crate::tiller_iroh::parse_ticket(
+            r#"{"v":2,"name":"box","host_id":"abc","code":"C","addr":{"id":"x","addrs":[]},"ssh":{"host":"100.64.0.5","port":2222,"user":"jo"}}"#,
+        )
+        .unwrap();
+        let h = TillerHost::from_ticket(&t);
         assert_eq!(h.ssh_target(), "jo@100.64.0.5");
         assert_eq!(h.port(), 2222);
+        assert_eq!(h.route_label(), "iroh · jo@100.64.0.5");
         assert!(h.ssh_args(true).contains(&"BatchMode=yes".to_string()));
         assert_eq!(h.ssh_args(false).last().unwrap(), DEFAULT_HELPER);
-        assert!(!p.has_route());
-
-        // A relay alone is enough now.
-        let (h, p) = parse_pairing(r#"{"v":1,"name":"box","host_id":"abc","secret":"s","relay":{"ntfy":"https://ntfy.sh","token":"tk"},"ice":[{"urls":["stun:stun.l.google.com:19302"]}]}"#).unwrap();
-        assert!(h.ssh_host.is_empty());
-        assert_eq!(p.relay, Some(Relay { ntfy: "https://ntfy.sh".into(), token: "tk".into() }));
-        assert_eq!(p.ice[0].urls, ["stun:stun.l.google.com:19302"]);
-        assert!(p.has_route());
-
-        assert!(parse_pairing(r#"{"v":1,"host_id":"abc","secret":"s"}"#).is_err());
-        assert!(parse_pairing("{}").is_err());
+        let ssh_only = TillerHost { transport: Transport::Ssh, ..h.clone() };
+        assert_eq!(ssh_only.route_label(), "jo@100.64.0.5");
+        // Hosts saved while WebRTC existed read as iroh.
+        let old: TillerHost = toml::from_str("name = \"b\"\ntransport = \"webrtc\"").unwrap();
+        assert_eq!(old.transport, Transport::Iroh);
     }
 
     #[test]
@@ -576,6 +516,7 @@ mod tests {
         let (cr, cw) = tokio::io::split(client);
         let (mut sr, mut sw) = tokio::io::split(server);
         let (link, mut rx) = Link::over(cr, cw);
+        assert_eq!(link.route(), None);
         tokio::spawn(async move {
             loop {
                 let mut len = [0u8; 4];

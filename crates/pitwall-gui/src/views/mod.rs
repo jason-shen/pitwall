@@ -175,6 +175,7 @@ pub(crate) enum Action {
     TillerRefresh(String),
     TillerOpen(String, String),
     TillerNewSession(String),
+    TillerScreen(String),
     EditRemote(String),
     /// Ask, then take it out of the app.
     RemoveRemote(String),
@@ -6770,6 +6771,7 @@ pub(crate) fn apply(app: &mut App, a: Action) {
         Action::TillerRefresh(h) => app.tiller_refresh(&h),
         Action::TillerOpen(h, s) => app.tiller_open(&h, &s),
         Action::TillerNewSession(h) => app.tiller_new_session(&h),
+        Action::TillerScreen(h) => app.tiller_screen(&h),
         Action::EditRemote(h) => app.open_remote_form(Some(&h), None),
         Action::RemoveRemote(h) => {
             // The form would sit over the question.

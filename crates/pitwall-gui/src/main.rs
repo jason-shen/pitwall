@@ -15,6 +15,7 @@ mod markdown;
 mod net;
 mod remote;
 mod reviews;
+mod screen;
 mod settings;
 mod term;
 mod termview;

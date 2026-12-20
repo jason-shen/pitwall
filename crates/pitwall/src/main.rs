@@ -222,10 +222,10 @@ enum Cmd {
         /// Command that runs tillerd's stdio bridge on the host.
         #[arg(long)]
         helper: Option<String>,
-        /// tillerd's host id, to find the pairing WebRTC uses.
+        /// The host's iroh address (JSON), from its pairing code.
         #[arg(long, default_value = "")]
-        host_id: String,
-        /// auto, ssh or webrtc.
+        addr: String,
+        /// auto, ssh or iroh.
         #[arg(long, default_value = "auto")]
         transport: String,
         #[arg(long)]
@@ -316,7 +316,7 @@ fn main() {
             }
             Cmd::Hook { kind } => cli::hook(&kind).await,
             Cmd::Wrap { program, args } => cli::wrap::run(&program, &args).await,
-            Cmd::TillerPane { name, ssh, local, port, helper, host_id, transport, session, pane } => {
+            Cmd::TillerPane { name, ssh, local, port, helper, addr, transport, session, pane } => {
                 let (user, host) = match ssh.split_once('@') {
                     Some((u, h)) => (u.to_string(), h.to_string()),
                     None => (String::new(), ssh),
@@ -328,7 +328,7 @@ fn main() {
                     ssh_user: user,
                     helper,
                     local,
-                    host_id,
+                    addr,
                     transport: pitwall_core::tiller::Transport::parse(&transport).unwrap_or_default(),
                     ..Default::default()
                 };

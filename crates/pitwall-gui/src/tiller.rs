@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use pitwall_core::proto::{NewTask, Request, Response};
-use pitwall_core::tiller::{self, Link, Session, TillerHost};
+use pitwall_core::tiller::{self, Link, Route, Session, TillerHost};
+use pitwall_core::tiller_iroh;
 use serde_json::json;
 
 use crate::app::{App, Reply};
@@ -19,10 +20,14 @@ pub const TILLER_PROJECT: &str = "tiller:";
 #[derive(Default)]
 pub struct TillerUi {
     pub hosts: HashMap<String, HostView>,
-    /// Pairing JSON being pasted, while the add form is open.
+    /// A pairing code being pasted, while the add form is open.
     pub form: Option<String>,
+    /// A pasted code is being redeemed with its host.
+    pub pairing: bool,
     /// A new session's name being typed, per host.
     pub new_session: HashMap<String, String>,
+    /// Hosts' screens, each in a window of its own.
+    pub screens: Vec<crate::screen::Shared>,
 }
 
 #[derive(Default, Clone)]
@@ -31,6 +36,19 @@ pub struct HostView {
     pub error: Option<String>,
     pub sessions: Vec<Session>,
     pub loaded: bool,
+    /// How the last refresh reached the host. The row keeps no link open,
+    /// so this is as of then.
+    pub route: Option<Route>,
+}
+
+/// A route as the UI words it.
+pub fn route_text(r: &Route) -> String {
+    match r {
+        Route::Direct => tr("Direct").into(),
+        Route::Relay(host) => trf!("Relay: {host}", host = host),
+        Route::PublicRelay => tr("Public relay (backup)").into(),
+        Route::Ssh => "SSH".into(),
+    }
 }
 
 /// Where a host's cards run. They need a folder of their own: it's how a
@@ -74,11 +92,11 @@ impl App {
         v.loading = true;
         let (tx, ctx, host) = (self.tx.clone(), self.ctx.clone(), name.to_string());
         self.rt.spawn(async move {
-            // Batch mode: there's no terminal here for ssh to ask in, so a host
-            // that wants a password goes over WebRTC, if it's paired for it.
+            // Batch mode: there's no terminal here for ssh to ask in.
             let r = async {
                 let (link, _rx) = Link::connect(&h, true).await?;
-                tiller::sessions(&link).await
+                let sessions = tiller::sessions(&link).await?;
+                anyhow::Ok((sessions, link.route()))
             }
             .await
             .map_err(|e| format!("{e:#}"));
@@ -87,16 +105,24 @@ impl App {
         });
     }
 
-    pub fn tiller_sessions_loaded(&mut self, host: String, result: Result<Vec<Session>, String>) {
+    pub fn tiller_sessions_loaded(
+        &mut self,
+        host: String,
+        result: Result<(Vec<Session>, Option<Route>), String>,
+    ) {
         let v = self.tiller.hosts.entry(host).or_default();
         v.loading = false;
         v.loaded = true;
         match result {
-            Ok(s) => {
+            Ok((s, route)) => {
                 v.sessions = s;
+                v.route = route;
                 v.error = None;
             }
-            Err(e) => v.error = Some(e),
+            Err(e) => {
+                v.route = None;
+                v.error = Some(e);
+            }
         }
     }
 
@@ -126,12 +152,10 @@ impl App {
         if let Some(helper) = h.helper.as_deref().filter(|s| !s.trim().is_empty()) {
             cmd.extend(["--helper".into(), sh_quote(helper)]);
         }
-        // The card loads the WebRTC pairing itself by host id; the secret
-        // stays off the command line.
-        if !h.host_id.is_empty() {
+        if !h.addr.is_empty() {
             cmd.extend([
-                "--host-id".into(),
-                sh_quote(&h.host_id),
+                "--addr".into(),
+                sh_quote(&h.addr),
                 "--transport".into(),
                 h.transport.as_str().into(),
             ]);
@@ -197,26 +221,32 @@ impl App {
         }
     }
 
-    /// Adds the host from the pasted pairing code, or updates it if it's
-    /// paired already.
+    /// Pairs with the host in the pasted code (from `tillerd pair` on it),
+    /// then adds it, or updates it if it's there already.
     pub fn tiller_add_from_form(&mut self) {
         let text = self.tiller.form.clone().unwrap_or_default();
-        match tiller::parse_pairing(&text) {
-            Ok((h, p)) => {
-                let saved = if p.has_route() {
-                    tiller::save_pairing(&h.host_id, &p)
-                } else {
-                    tiller::remove_pairing(&h.host_id);
-                    Ok(())
-                };
-                if let Err(e) = saved {
-                    self.notify(format!("{e:#}"), true);
-                    return;
-                }
+        let ticket = match tiller_iroh::parse_ticket(&text) {
+            Ok(t) => t,
+            Err(e) => return self.notify(format!("{e:#}"), true),
+        };
+        self.tiller.pairing = true;
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        self.rt.spawn(async move {
+            let h = TillerHost::from_ticket(&ticket);
+            let r = Link::pair(&h, &ticket.code).await.map(|_| h).map_err(|e| format!("{e:#}"));
+            let _ = tx.send(Ev::Reply(Reply::TillerPaired(r)));
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn tiller_paired(&mut self, r: Result<TillerHost, String>) {
+        self.tiller.pairing = false;
+        match r {
+            Ok(h) => {
                 self.tiller.form = None;
                 self.tiller_save_host(h);
             }
-            Err(e) => self.notify(format!("{e:#}"), true),
+            Err(e) => self.notify(e, true),
         }
     }
 
@@ -251,15 +281,64 @@ impl App {
         self.tiller_refresh(&name);
     }
 
-    pub fn tiller_remove(&mut self, name: &str) {
-        let id = self
-            .tiller_host(name)
-            .map(|h| h.host_id)
-            .unwrap_or_default();
-        self.settings.tiller_hosts.retain(|h| h.name != name);
-        if !id.is_empty() && !self.settings.tiller_hosts.iter().any(|h| h.host_id == id) {
-            tiller::remove_pairing(&id);
+    /// Shows the host's screen, or brings its window forward.
+    pub fn tiller_screen(&mut self, name: &str) {
+        if let Some(v) = self
+            .tiller
+            .screens
+            .iter()
+            .find(|v| v.lock().unwrap().host == name)
+        {
+            let id = v.lock().unwrap().id;
+            self.ctx
+                .send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
+            return;
         }
+        let Some(h) = self.tiller_host(name).filter(|h| !h.addr.is_empty()) else {
+            return;
+        };
+        let source = crate::screen::Source::Iroh(h.addr);
+        let v = crate::screen::Viewer::new(name, source, self.rt.handle().clone());
+        self.tiller.screens.push(v);
+    }
+
+    /// The made-up desktop, for the screenshot harness.
+    #[cfg(debug_assertions)]
+    pub fn tiller_screen_demo(&mut self) {
+        let v = crate::screen::Viewer::new(
+            "demo",
+            crate::screen::Source::Demo,
+            self.rt.handle().clone(),
+        );
+        self.tiller.screens.push(v);
+    }
+
+    /// Keeps each screen's window open; egui drops a viewport that isn't
+    /// shown in a pass.
+    pub fn show_screens(&mut self, ctx: &egui::Context) {
+        self.tiller.screens.retain(|v| !v.lock().unwrap().closed);
+        for v in &self.tiller.screens {
+            let (id, title) = {
+                let s = v.lock().unwrap();
+                (s.id, s.title())
+            };
+            let builder = egui::ViewportBuilder::default()
+                .with_title(title)
+                .with_inner_size([1200.0, 780.0])
+                .with_min_inner_size([420.0, 300.0]);
+            let v = v.clone();
+            ctx.show_viewport_deferred(id, builder, move |ui, _| crate::screen::show(ui, &v));
+        }
+    }
+
+    pub fn tiller_remove(&mut self, name: &str) {
+        for v in &self.tiller.screens {
+            let mut s = v.lock().unwrap();
+            if s.host == name {
+                s.close();
+            }
+        }
+        self.settings.tiller_hosts.retain(|h| h.name != name);
         self.tiller.hosts.remove(name);
         self.notify(
             tr("Removed. Its open cards keep running until you close them."),

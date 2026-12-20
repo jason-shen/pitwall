@@ -16,3 +16,11 @@ pitwall-core = { path = "crates/pitwall-core" }
 lto = "thin"
 codegen-units = 4
 strip = true
+
+# openh264 decodes the Tiller screen viewer's video. Unoptimised it can't keep
+# up with a 1080p stream, which makes debug builds useless for trying it.
+[profile.dev.package.openh264-sys2]
+opt-level = 3
+
+[profile.dev.package.openh264]
+opt-level = 3

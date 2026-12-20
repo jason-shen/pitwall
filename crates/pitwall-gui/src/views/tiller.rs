@@ -33,7 +33,7 @@ pub fn section(ui: &mut Ui, app: &mut App, acts: &mut Vec<Action>) {
     if app.settings.tiller_hosts.is_empty() {
         if app.tiller.form.is_none() {
             ui.label(
-                RichText::new(tr("No Tiller hosts yet. Run tillerd on a machine, open Pair a phone in its console and copy the pairing JSON, then + → Paste a pairing code."))
+                RichText::new(tr("No Tiller hosts yet. Run `tillerd pair` on a machine running tillerd, then + → Paste a pairing code."))
                     .small()
                     .color(MUTED),
             );
@@ -54,7 +54,20 @@ pub fn section(ui: &mut Ui, app: &mut App, acts: &mut Vec<Action>) {
         let view = app.tiller.hosts.get(&h.name).cloned().unwrap_or_default();
         ui.horizontal(|ui| {
             ui.label(RichText::new(&h.name).strong().color(TEXT));
-            ui.label(RichText::new(h.route_label()).small().color(MUTED));
+            // Once reached, how; the configured way to reach it goes in the tip.
+            match &view.route {
+                Some(r) => {
+                    ui.label(
+                        RichText::new(crate::tiller::route_text(r))
+                            .small()
+                            .color(MUTED),
+                    )
+                    .on_hover_text(h.route_label());
+                }
+                None => {
+                    ui.label(RichText::new(h.route_label()).small().color(MUTED));
+                }
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let remove = ui
                     .add(egui::Button::new(RichText::new("✕").small().color(MUTED)).frame(false))
@@ -70,6 +83,23 @@ pub fn section(ui: &mut Ui, app: &mut App, acts: &mut Vec<Action>) {
                     .on_hover_text(tr("Refresh"));
                 if refresh.clicked() {
                     acts.push(Action::TillerRefresh(h.name.clone()));
+                }
+                // The screen comes over iroh only.
+                if !h.addr.is_empty() {
+                    // nf-md-monitor
+                    let screen = ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new('\u{f0379}'.to_string())
+                                    .font(crate::theme::icon_font(13.0))
+                                    .color(MUTED),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_text(tr("Show this host's screen"));
+                    if screen.clicked() {
+                        acts.push(Action::TillerScreen(h.name.clone()));
+                    }
                 }
             });
         });
@@ -137,20 +167,21 @@ pub fn section(ui: &mut Ui, app: &mut App, acts: &mut Vec<Action>) {
 fn form(ui: &mut Ui, app: &mut App, acts: &mut Vec<Action>) {
     ui.label(RichText::new(tr("Pairing code")).strong().color(TEXT));
     ui.label(
-        RichText::new(tr("In the tillerd console: Pair a phone → Copy pairing JSON. pitwall connects over SSH with your keys, so the code needs an SSH address."))
+        RichText::new(tr("Run `tillerd pair` on the host and paste the code it shows. It works once, for ten minutes."))
             .small()
             .color(MUTED),
     );
     let text = app.tiller.form.get_or_insert_with(String::new);
     ui.add(
         TextEdit::multiline(text)
-            .hint_text("{\"v\":1,…}")
+            .hint_text("tiller://pair?d=…")
             .desired_rows(4)
             .desired_width(f32::INFINITY)
             .code_editor(),
     );
     ui.horizontal(|ui| {
-        if ui.button(tr("Add")).clicked() {
+        let label = if app.tiller.pairing { tr("Pairing…") } else { tr("Add") };
+        if ui.add_enabled(!app.tiller.pairing, egui::Button::new(label)).clicked() {
             acts.push(Action::TillerAdd);
         }
         if ui.button(tr("Cancel")).clicked() {

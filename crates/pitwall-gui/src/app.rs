@@ -368,12 +368,21 @@ pub enum Reply {
     Created(TaskInfo, bool),
     TillerSessions {
         host: String,
-        result: Result<Vec<pitwall_core::tiller::Session>, String>,
+        /// With the route the link took, when the host was reached.
+        result: Result<
+            (
+                Vec<pitwall_core::tiller::Session>,
+                Option<pitwall_core::tiller::Route>,
+            ),
+            String,
+        >,
     },
     TillerSessionStarted {
         host: String,
         result: Result<String, String>,
     },
+    /// A pasted pairing code was redeemed (or wasn't).
+    TillerPaired(Result<pitwall_core::tiller::TillerHost, String>),
     /// A Tiller session's card: named already, so no rename box.
     TillerCard(TaskInfo),
     /// The daemon couldn't start a task; the message says why.
@@ -3269,6 +3278,7 @@ impl App {
             }
             Reply::TillerSessions { host, result } => self.tiller_sessions_loaded(host, result),
             Reply::TillerSessionStarted { host, result } => self.tiller_session_started(host, result),
+            Reply::TillerPaired(r) => self.tiller_paired(r),
             Reply::TillerCard(t) => {
                 let id = t.id.clone();
                 self.tasks.insert(id.clone(), t);
@@ -5661,6 +5671,7 @@ impl eframe::App for App {
             ui.painter().rect_filled(ui.max_rect(), 0.0, t);
         }
         crate::views::draw(ui, self);
+        self.show_screens(ui.ctx());
         self.publish_shown(ui.ctx());
         #[cfg(debug_assertions)]
         if let Some(mut d) = self.devshot.take() {
