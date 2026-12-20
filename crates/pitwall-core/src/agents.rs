@@ -126,7 +126,8 @@ You are running inside pitwall, a workspace where several coding agents work sid
 Your own task id is in $PITWALL_TASK_ID. You can coordinate with the other agents through the \
 `pitwall` command in your shell. When the user mentions another agent, or work going on in another \
 repo or folder, run `pitwall agents` to find it by its folder and topic and talk to it with \
-`pitwall tell`; it is not in your own tool's session or conversation list.
+`pitwall tell`; it is not in your own tool's session or conversation list. An `@<id>` in what the \
+user writes names one of these agents, not a file.
 - `pitwall agents` lists every agent and terminal: id, status (working, idle, waiting, exited), \
 folder and what it is working on.
 - `pitwall tell <id> \"<message>\"` types a message into that agent's prompt and submits it. \

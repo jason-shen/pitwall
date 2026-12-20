@@ -249,7 +249,7 @@ pitwall brief tick 2                    # mark step 2 done (untick to undo)
 
 Agents don't need to be told about this. Claude Code gets it in its system prompt and Codex in its developer instructions, whether pitwall started them or you typed `claude` or `codex` in a terminal (instructions you pass yourself win). Antigravity, opencode and Kimi read it as a skill, which pitwall writes to `~/.agents/skills/pitwall` when it starts; it only applies inside pitwall, and deleting its first comment line keeps your own edits. So "ask my agent working on ai-sfu" goes to `pitwall agents` and `pitwall tell`. Any other agent can print it with `pitwall guide`.
 
-Each project's **Messages**, in the sidebar under Memory, keeps what its agents said to each other, oldest first, including what they said before the window opened. Click an agent's name to open it, or write to one of the project's agents yourself in the box at the bottom. Every message also shows as a toast and is kept in the audit log.
+Each project's **Messages**, in the sidebar under Memory, keeps what its agents said to each other, oldest first, including what they said before the window opened. Click an agent's name to open it, or write to the project's agents yourself in the box at the bottom: type `@` to pick one from the agents running there, and name more than one (`@reviewer @tests check the login fix`) to send the same message to each. The names you open with address the message and are left out of what's sent; one further in stays, so `@reviewer ask @tests what failed` reaches the reviewer as `ask @tests what failed`. With only one agent running, no `@` is needed. Every message also shows as a toast and is kept in the audit log.
 
 ## Project memory
 

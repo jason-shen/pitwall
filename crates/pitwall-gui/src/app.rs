@@ -450,7 +450,6 @@ pub enum Tone {
 #[derive(Default)]
 pub struct MsgUi {
     pub draft: String,
-    pub to: Option<String>,
 }
 
 /// What's typed in the Memory view.
