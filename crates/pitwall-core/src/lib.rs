@@ -20,6 +20,7 @@ pub mod review;
 pub mod servers;
 pub mod shellenv;
 pub mod tiller;
+pub mod tiller_api;
 pub mod tiller_iroh;
 pub mod tiller_screen;
 pub mod tree;

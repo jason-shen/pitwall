@@ -33,6 +33,8 @@ pub enum Child {
     Memory,
     /// What the project's agents have said to each other.
     Messages,
+    /// One of a Tiller host's cards.
+    Tiller(crate::tiller::View),
 }
 
 /// One card's content: which task, and which of its children.
@@ -366,20 +368,10 @@ pub enum Reply {
         result: Result<ParsedDiff, String>,
     },
     Created(TaskInfo, bool),
-    TillerSessions {
-        host: String,
-        /// With the route the link took, when the host was reached.
-        result: Result<
-            (
-                Vec<pitwall_core::tiller::Session>,
-                Option<pitwall_core::tiller::Route>,
-            ),
-            String,
-        >,
-    },
+    /// A session started on a Tiller host, to open.
     TillerSessionStarted {
         host: String,
-        result: Result<String, String>,
+        session: String,
     },
     /// A pasted pairing code was redeemed (or wasn't).
     TillerPaired(Result<pitwall_core::tiller::TillerHost, String>),
@@ -1067,7 +1059,9 @@ impl App {
 
     /// A task, or a project's Changes and Files.
     pub fn item_exists(&self, id: &str) -> bool {
-        self.tasks.contains_key(id) || item_project(id).is_some()
+        self.tasks.contains_key(id)
+            || item_project(id).is_some()
+            || crate::tiller::item_host(id).is_some_and(|h| self.tiller.conns.contains_key(h))
     }
 
     /// The folder an item's Changes and Files look at.
@@ -3276,8 +3270,7 @@ impl App {
                     );
                 }
             }
-            Reply::TillerSessions { host, result } => self.tiller_sessions_loaded(host, result),
-            Reply::TillerSessionStarted { host, result } => self.tiller_session_started(host, result),
+            Reply::TillerSessionStarted { host, session } => self.tiller_open(&host, &session),
             Reply::TillerPaired(r) => self.tiller_paired(r),
             Reply::TillerCard(t) => {
                 let id = t.id.clone();
@@ -4947,7 +4940,13 @@ impl App {
         // for a command that isn't on screen.
         match self.shown_approval().map(|a| a.id) {
             Some(id) => self.decide(id, allow),
-            None => self.notify(tr("no pending approvals"), false),
+            None => match self.tiller_shown_approval() {
+                Some((host, a)) => {
+                    let d = if allow { pitwall_core::tiller::Decision::Allow } else { pitwall_core::tiller::Decision::Deny };
+                    self.tiller_decide(&host, &a.id, d);
+                }
+                None => self.notify(tr("no pending approvals"), false),
+            },
         }
     }
 
@@ -5663,6 +5662,7 @@ impl eframe::App for App {
             eprintln!("frame {:?}", ui.ctx().repaint_causes());
         }
         self.pump();
+        self.tiller_tick(ui.ctx());
         self.apply_settings(ui, frame);
         if self.transparent {
             self.titlebar = titlebar_height(frame);

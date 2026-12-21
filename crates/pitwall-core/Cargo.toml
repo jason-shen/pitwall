@@ -21,5 +21,7 @@ unicode-width = "0.2.3"
 openh264 = { version = "0.9", default-features = false, features = ["source"] }
 
 [dev-dependencies]
+# Paused time, for the keepalive tests.
+tokio = { version = "1.54.1", features = ["test-util"] }
 # A relay on 127.0.0.1 for the route tests.
 iroh-relay = { version = "1.7", features = ["server"] }

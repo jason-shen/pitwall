@@ -228,6 +228,9 @@ enum Cmd {
         /// auto, ssh or iroh.
         #[arg(long, default_value = "auto")]
         transport: String,
+        /// The host's own iroh relay, from its pairing code.
+        #[arg(long, default_value = "")]
+        relay: String,
         #[arg(long)]
         session: String,
         /// Default: the session's active pane.
@@ -316,7 +319,7 @@ fn main() {
             }
             Cmd::Hook { kind } => cli::hook(&kind).await,
             Cmd::Wrap { program, args } => cli::wrap::run(&program, &args).await,
-            Cmd::TillerPane { name, ssh, local, port, helper, addr, transport, session, pane } => {
+            Cmd::TillerPane { name, ssh, local, port, helper, addr, transport, relay, session, pane } => {
                 let (user, host) = match ssh.split_once('@') {
                     Some((u, h)) => (u.to_string(), h.to_string()),
                     None => (String::new(), ssh),
@@ -330,6 +333,7 @@ fn main() {
                     local,
                     addr,
                     transport: pitwall_core::tiller::Transport::parse(&transport).unwrap_or_default(),
+                    relay,
                     ..Default::default()
                 };
                 let r = cli::tiller::pane(h, &session, pane).await;

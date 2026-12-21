@@ -17,8 +17,8 @@ use crate::theme::c;
 
 #[derive(Clone)]
 pub enum Source {
-    /// A host's iroh address.
-    Iroh(String),
+    /// A host's iroh address, and its own relay or "".
+    Iroh(String, String),
     /// The made-up desktop, for the screenshot harness.
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     Demo,
@@ -147,10 +147,10 @@ impl Viewer {
                     let r = ts::demo::open(&open, wake).await;
                     (None, Some(ts::demo::displays()), r)
                 }
-                Source::Iroh(addr) => {
+                Source::Iroh(addr, relay) => {
                     let remote = match remote {
                         Some(r) => Ok(r),
-                        None => Remote::connect(&addr).await.map(Arc::new),
+                        None => Remote::connect(&addr, &relay).await.map(Arc::new),
                     };
                     match remote {
                         Ok(remote) => {

@@ -19,6 +19,7 @@ mod memory;
 mod messages;
 mod pitwall;
 mod tiller;
+mod tiller_host;
 mod tour;
 pub mod workflows;
 
@@ -176,6 +177,7 @@ pub(crate) enum Action {
     TillerOpen(String, String),
     TillerNewSession(String),
     TillerScreen(String),
+    TillerKillSession(String, String),
     EditRemote(String),
     /// Ask, then take it out of the app.
     RemoveRemote(String),
@@ -492,7 +494,7 @@ fn shortcuts(ctx: &egui::Context, app: &mut App, acts: &mut Vec<Action>) {
     if k("next_attention") {
         acts.push(Action::NextAttention);
     }
-    if k(tr("approve")) {
+    if k("approve") {
         app.decide_first(true);
     }
     if k("reject") {
@@ -685,6 +687,9 @@ fn new_terminal_action(app: &App) -> Action {
 fn item_title(app: &App, id: &str) -> String {
     if let Some(root) = item_project(id) {
         return project_title(app, root);
+    }
+    if let Some(host) = crate::tiller::item_host(id) {
+        return host.to_string();
     }
     match app.tasks.get(id) {
         Some(t) => app.label(t),
@@ -2439,7 +2444,6 @@ fn files(ui: &mut Ui, app: &mut App, acts: &mut Vec<Action>) {
     });
     ui.add_space(4.0);
     let row_h = 22.0;
-    let indent = 14.0;
     let n = app.tree.rows.len();
     ScrollArea::vertical()
         .id_salt("files")
@@ -2447,42 +2451,6 @@ fn files(ui: &mut Ui, app: &mut App, acts: &mut Vec<Action>) {
         .show_rows(ui, row_h, n, |ui, range| {
             let visible = app.tree.rows[range].to_vec();
             for r in &visible {
-                let (rect, resp) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
-                let p = ui.painter();
-                if resp.hovered() {
-                    p.rect_filled(rect.shrink2(vec2(0.0, 1.0)), 4.0, SEL);
-                }
-                let y = rect.center().y;
-                let x = rect.left() + 6.0 + r.depth as f32 * indent;
-                // One guide per ancestor, under its chevron; adjacent rows'
-                // segments join into a line.
-                for d in 0..r.depth {
-                    let gx = rect.left() + 6.0 + d as f32 * indent + 4.0;
-                    p.line_segment(
-                        [pos2(gx, rect.top()), pos2(gx, rect.bottom())],
-                        Stroke::new(1.0, Color32::from_white_alpha(14)),
-                    );
-                }
-                if r.is_dir {
-                    p.text(
-                        pos2(x + 4.0, y),
-                        Align2::CENTER_CENTER,
-                        if r.expanded { "▾" } else { "▸" },
-                        FontId::proportional(10.0),
-                        if resp.hovered() { TEXT } else { MUTED },
-                    );
-                    fileicon::folder(p, pos2(x + 12.0, y), r.expanded);
-                } else {
-                    fileicon::file(p, pos2(x + 12.0, y), &r.name);
-                }
-                p.text(
-                    pos2(x + 12.0 + fileicon::WIDTH + 7.0, y),
-                    Align2::LEFT_CENTER,
-                    &r.name,
-                    FontId::proportional(13.0),
-                    TEXT,
-                );
                 let mark = if r.is_dir {
                     (app.marks.dirs.contains(&r.rel) || app.marks.files.contains_key(&r.rel))
                         .then_some(('•', AMBER))
@@ -2499,15 +2467,8 @@ fn files(ui: &mut Ui, app: &mut App, acts: &mut Vec<Action>) {
                         )
                     })
                 };
-                if let Some((m, c)) = mark {
-                    ui.painter().text(
-                        pos2(rect.right() - 8.0, rect.center().y),
-                        Align2::RIGHT_CENTER,
-                        m.to_string(),
-                        FontId::monospace(12.0),
-                        c,
-                    );
-                }
+                let mark = mark.map(|(m, c)| (m.to_string(), c));
+                let resp = tree_row(ui, r.depth, r.is_dir, r.expanded, &r.name, mark);
                 if resp.clicked() {
                     if r.is_dir {
                         acts.push(Action::ToggleDir(r.rel.clone()));
@@ -2546,6 +2507,65 @@ fn files(ui: &mut Ui, app: &mut App, acts: &mut Vec<Action>) {
                 }
             }
         });
+}
+
+/// One row of a file tree: guides for its depth, a chevron and folder for a
+/// folder, the file's icon, its name, and a mark on the right.
+fn tree_row(
+    ui: &mut Ui,
+    depth: usize,
+    is_dir: bool,
+    expanded: bool,
+    name: &str,
+    mark: Option<(String, Color32)>,
+) -> egui::Response {
+    let row_h = 22.0;
+    let indent = 14.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(rect.shrink2(vec2(0.0, 1.0)), 4.0, SEL);
+    }
+    let y = rect.center().y;
+    let x = rect.left() + 6.0 + depth as f32 * indent;
+    // One guide per ancestor, under its chevron; adjacent rows'
+    // segments join into a line.
+    for d in 0..depth {
+        let gx = rect.left() + 6.0 + d as f32 * indent + 4.0;
+        p.line_segment(
+            [pos2(gx, rect.top()), pos2(gx, rect.bottom())],
+            Stroke::new(1.0, Color32::from_white_alpha(14)),
+        );
+    }
+    if is_dir {
+        p.text(
+            pos2(x + 4.0, y),
+            Align2::CENTER_CENTER,
+            if expanded { "▾" } else { "▸" },
+            FontId::proportional(10.0),
+            if resp.hovered() { TEXT } else { MUTED },
+        );
+        fileicon::folder(p, pos2(x + 12.0, y), expanded);
+    } else {
+        fileicon::file(p, pos2(x + 12.0, y), name);
+    }
+    p.text(
+        pos2(x + 12.0 + fileicon::WIDTH + 7.0, y),
+        Align2::LEFT_CENTER,
+        name,
+        FontId::proportional(13.0),
+        TEXT,
+    );
+    if let Some((m, c)) = mark {
+        p.text(
+            pos2(rect.right() - 8.0, rect.center().y),
+            Align2::RIGHT_CENTER,
+            m,
+            FontId::monospace(12.0),
+            c,
+        );
+    }
+    resp
 }
 
 fn stage(ui: &mut Ui, app: &mut App, accent: Color32, acts: &mut Vec<Action>) {
@@ -2842,6 +2862,7 @@ fn child_label(app: &App, t: &Target) -> String {
         Child::Files => tr("Files").into(),
         Child::Memory => tr("Memory").into(),
         Child::Messages => tr("Messages").into(),
+        Child::Tiller(v) => tiller_host::label(v),
         Child::File(p) => {
             let dir = app.item_dir(&t.item);
             p.strip_prefix(&dir).unwrap_or(p).display().to_string()
@@ -3176,7 +3197,7 @@ fn card(
     let loaded = app.ctx_task.as_deref() == Some(t.item.as_str());
     if !loaded && !matches!(
             t.child,
-            Child::Terminal | Child::File(_) | Child::Memory | Child::Messages
+            Child::Terminal | Child::File(_) | Child::Memory | Child::Messages | Child::Tiller(_)
         ) {
         ui.painter().text(
             body.center(),
@@ -3214,6 +3235,10 @@ fn card(
         Child::File(path) => file_card(ui, app, side, &path, body, &resp, focused, acts),
         Child::Memory => memory::body(ui, app, side, body, &t.item, acts),
         Child::Messages => messages::body(ui, app, side, body, &t.item, acts),
+        Child::Tiller(v) => {
+            let host = crate::tiller::item_host(&t.item).unwrap_or_default().to_string();
+            tiller_host::body(ui, app, side, body, &host, &v, acts)
+        }
     }
 }
 
@@ -3735,6 +3760,7 @@ fn overlays(ctx: &egui::Context, app: &mut App, acts: &mut Vec<Action>) {
     // The pit wall answers them on the agent's card.
     if !app.pit_wall {
         approval_panel(ctx, app, acts);
+        tiller_host::approval_panel(ctx, app);
     }
     let Some((m, _, err)) = &app.notice else {
         return;
@@ -5950,7 +5976,7 @@ fn settings_window(ctx: &egui::Context, app: &mut App) {
                     ));
                 ui.checkbox(&mut s.tiller, tr("Tiller hosts (beta)"))
                     .on_hover_text(tr(
-                        "Adds a Tiller tab to the sidebar: tmux sessions on machines running tillerd, opened as terminals.",
+                        "Adds a Tiller tab to the sidebar for machines running tillerd: their tmux sessions as terminals, their agents with approvals and chat, files, git and background runs.",
                     ));
                 ui.horizontal(|ui| {
                     ui.label(tr("Reviewer"));
@@ -6772,6 +6798,7 @@ pub(crate) fn apply(app: &mut App, a: Action) {
         Action::TillerOpen(h, s) => app.tiller_open(&h, &s),
         Action::TillerNewSession(h) => app.tiller_new_session(&h),
         Action::TillerScreen(h) => app.tiller_screen(&h),
+        Action::TillerKillSession(h, s) => app.tiller_kill_session(&h, &s),
         Action::EditRemote(h) => app.open_remote_form(Some(&h), None),
         Action::RemoveRemote(h) => {
             // The form would sit over the question.

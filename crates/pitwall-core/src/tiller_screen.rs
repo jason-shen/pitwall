@@ -142,8 +142,9 @@ pub struct Remote {
 }
 
 impl Remote {
-    pub async fn connect(addr: &str) -> Result<Remote> {
-        Ok(Remote { conn: crate::tiller_iroh::connect(addr).await? })
+    /// `relay` is the host's own relay from its pairing code, or "".
+    pub async fn connect(addr: &str, relay: &str) -> Result<Remote> {
+        Ok(Remote { conn: crate::tiller_iroh::connect(addr, relay).await? })
     }
 
     pub fn is_open(&self) -> bool {
@@ -977,7 +978,7 @@ mod live {
         let h = TillerHost::from_ticket(&t);
         drop(crate::tiller::Link::pair(&h, &t.code).await.unwrap());
         let started = std::time::Instant::now();
-        let remote = Remote::connect(&h.addr).await.unwrap();
+        let remote = Remote::connect(&h.addr, &h.relay).await.unwrap();
         println!("displays: {:?}", remote.displays().await);
         let n = Arc::new(tokio::sync::Notify::new());
         let n2 = n.clone();

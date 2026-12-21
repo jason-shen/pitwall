@@ -152,7 +152,7 @@ pub(super) fn body(
     main_panel(ui, app, p, main, focused, acts);
 }
 
-fn frame_for(ui: &mut Ui, r: Rect, title: &str, active: bool) -> Rect {
+pub(super) fn frame_for(ui: &mut Ui, r: Rect, title: &str, active: bool) -> Rect {
     let painter = ui.painter();
     painter.rect_stroke(
         r.shrink(0.5),
@@ -748,14 +748,7 @@ fn main_panel(
             let l = &d.parsed.lines[i];
             let (rect, r) = ui.allocate_exact_size(vec2(width, row_h), Sense::click());
             let painter = ui.painter();
-            let (fg, bg) = match l.kind {
-                LineKind::FileHeader => (AMBER, Some(PANEL_2)),
-                LineKind::Meta => (MUTED, None),
-                LineKind::Hunk => (ACCENT, Some(Color32::from_rgb(0x1a, 0x22, 0x2e))),
-                LineKind::Add => (GREEN, Some(Color32::from_rgb(0x16, 0x26, 0x18))),
-                LineKind::Del => (RED, Some(Color32::from_rgb(0x2a, 0x17, 0x19))),
-                LineKind::Context => (MUTED, None),
-            };
+            let (fg, bg) = line_colors(l.kind);
             if let Some(b) = bg {
                 painter.rect_filled(rect, 0.0, b);
             }
@@ -810,6 +803,18 @@ fn main_panel(
                 ));
             }
         }
+    }
+}
+
+/// A diff line's text colour and background.
+pub(super) fn line_colors(kind: LineKind) -> (Color32, Option<Color32>) {
+    match kind {
+        LineKind::FileHeader => (AMBER, Some(PANEL_2)),
+        LineKind::Meta => (MUTED, None),
+        LineKind::Hunk => (ACCENT, Some(Color32::from_rgb(0x1a, 0x22, 0x2e))),
+        LineKind::Add => (GREEN, Some(Color32::from_rgb(0x16, 0x26, 0x18))),
+        LineKind::Del => (RED, Some(Color32::from_rgb(0x2a, 0x17, 0x19))),
+        LineKind::Context => (MUTED, None),
     }
 }
 

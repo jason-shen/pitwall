@@ -1,5 +1,5 @@
 //! Debug builds only: `PITWALL_SHOT=/tmp/shot` steps through the screens listed in
-//! `PITWALL_SHOT_STEPS` (empty, terminal, changes, files, memory, messages, open:<id>, reviewask:<id>, askbranch:<dir>, file:<path>, bar[:query], settings, newagent, approval, toast, join:<pane>:<tab>, separate:<pane>, connect:<hosts>, fleet:<hosts>:<command>, addremote:<addr>[:<name>], saveremote, group:<name>, move:<remote>:<group>, remove:<remote>, projects, remotes, keystab, tillertab, tillerform, tillerlocal:<helper>, tilleropen:<session>, screen:<host>, screendemo, screenoff, screenpoint:<x>:<y>, screensize:WxH, screenclose, scheme:<name>, termfile:<path>, closefile, welcome, tour:<n>, lang:<code>, keypw:<pw>, addkey:<name>:<service>:<secret>, reveal:<pw>, startreview, auto, drop:<path>, split, select, size:WxH, pitwall, explain, wait:<secs>, workflows, newflow, flowprompt:<text>, flowmodel:<model>, flowfit, flowrun, fakerun), saves a BMP of the
+//! `PITWALL_SHOT_STEPS` (empty, terminal, changes, files, memory, messages, open:<id>, reviewask:<id>, askbranch:<dir>, file:<path>, bar[:query], settings, newagent, approval, toast, join:<pane>:<tab>, separate:<pane>, connect:<hosts>, fleet:<hosts>:<command>, addremote:<addr>[:<name>], saveremote, group:<name>, move:<remote>:<group>, remove:<remote>, projects, remotes, keystab, tillertab, tillerform, tillerlocal:<helper>, tilleropen:<session>, tillerview:<view>[:<arg>], screen:<host>, screendemo, screenoff, screenpoint:<x>:<y>, screensize:WxH, screenclose, scheme:<name>, termfile:<path>, closefile, welcome, tour:<n>, lang:<code>, keypw:<pw>, addkey:<name>:<service>:<secret>, reveal:<pw>, startreview, auto, drop:<path>, split, select, size:WxH, pitwall, explain, wait:<secs>, workflows, newflow, flowprompt:<text>, flowmodel:<model>, flowfit, flowrun, fakerun), saves a BMP of the
 //! window after each, then quits. Steps starting `screen` shoot the newest
 //! screen viewer's window instead. Lets UI changes be checked without screen
 //! recording permission.
@@ -234,6 +234,36 @@ impl DevShot {
                     }];
                 }
                 Some(("tilleropen", session)) => app.tiller_open("local", session),
+                // tillerview:agents|chat:<session id>|files[:<root>]|file:<path>|git[:<dir>]|activity
+                Some(("tillerview", rest)) => {
+                    use crate::tiller::View;
+                    let (v, arg) = rest.split_once(':').unwrap_or((rest, ""));
+                    let hu = app.tiller.ui.entry("local".into()).or_default();
+                    let view = match v {
+                        "chat" => View::Chat(arg.into()),
+                        "files" => {
+                            if !arg.is_empty() {
+                                hu.root = arg.into();
+                                hu.root_edit = arg.into();
+                            }
+                            View::Files
+                        }
+                        "file" => View::File(arg.into()),
+                        "git" => {
+                            if !arg.is_empty() {
+                                hu.git_cwd = arg.into();
+                                app.tiller_git_load("local", arg);
+                            }
+                            View::Git
+                        }
+                        "activity" => View::Activity,
+                        _ => View::Agents,
+                    };
+                    app.show(crate::app::Target {
+                        item: crate::tiller::host_item("local"),
+                        child: Child::Tiller(view),
+                    });
+                }
                 Some(("screen", host)) => {
                     if app.tiller.screens.is_empty() {
                         app.tiller_screen(host);
