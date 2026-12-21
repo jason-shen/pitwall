@@ -718,6 +718,7 @@ impl App {
         };
         let source = crate::screen::Source::Iroh(h.addr, h.relay);
         let v = crate::screen::Viewer::new(name, source, self.rt.handle().clone());
+        v.lock().unwrap().fill = self.settings.screen_fill;
         self.tiller.screens.push(v);
     }
 
@@ -734,7 +735,10 @@ impl App {
         self.tiller.screens.retain(|v| !v.lock().unwrap().closed);
         for v in &self.tiller.screens {
             let (id, title) = {
-                let s = v.lock().unwrap();
+                let mut s = v.lock().unwrap();
+                if std::mem::take(&mut s.fill_changed) {
+                    self.settings.screen_fill = s.fill;
+                }
                 (s.id, s.title())
             };
             let builder = egui::ViewportBuilder::default()

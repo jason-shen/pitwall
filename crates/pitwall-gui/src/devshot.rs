@@ -1,5 +1,5 @@
 //! Debug builds only: `PITWALL_SHOT=/tmp/shot` steps through the screens listed in
-//! `PITWALL_SHOT_STEPS` (empty, terminal, changes, files, memory, messages, open:<id>, reviewask:<id>, askbranch:<dir>, file:<path>, bar[:query], settings, newagent, approval, toast, join:<pane>:<tab>, separate:<pane>, connect:<hosts>, fleet:<hosts>:<command>, addremote:<addr>[:<name>], saveremote, group:<name>, move:<remote>:<group>, remove:<remote>, projects, remotes, keystab, tillertab, tillerform, tillerlocal:<helper>, tilleropen:<session>, tillerview:<view>[:<arg>], screen:<host>, screendemo, screenoff, screenpoint:<x>:<y>, screensize:WxH, screenclose, scheme:<name>, termfile:<path>, closefile, welcome, tour:<n>, lang:<code>, keypw:<pw>, addkey:<name>:<service>:<secret>, reveal:<pw>, startreview, auto, drop:<path>, split, select, size:WxH, pitwall, explain, wait:<secs>, workflows, newflow, flowprompt:<text>, flowmodel:<model>, flowfit, flowrun, fakerun), saves a BMP of the
+//! `PITWALL_SHOT_STEPS` (empty, terminal, changes, files, memory, messages, open:<id>, reviewask:<id>, askbranch:<dir>, file:<path>, bar[:query], settings, newagent, approval, toast, join:<pane>:<tab>, separate:<pane>, connect:<hosts>, fleet:<hosts>:<command>, addremote:<addr>[:<name>], saveremote, group:<name>, move:<remote>:<group>, remove:<remote>, projects, remotes, keystab, tillertab, tillerform, tillerlocal:<helper>, tilleropen:<session>, tillerview:<view>[:<arg>], screen:<host>, screendemo, screenoff, screenfill, screenpoint:<x>:<y>, screensize:WxH, screenclose, scheme:<name>, termfile:<path>, closefile, welcome, tour:<n>, lang:<code>, keypw:<pw>, addkey:<name>:<service>:<secret>, reveal:<pw>, startreview, auto, drop:<path>, split, select, size:WxH, pitwall, explain, wait:<secs>, workflows, newflow, flowprompt:<text>, flowmodel:<model>, flowfit, flowrun, fakerun), saves a BMP of the
 //! window after each, then quits. Steps starting `screen` shoot the newest
 //! screen viewer's window instead. Lets UI changes be checked without screen
 //! recording permission.
@@ -462,6 +462,11 @@ impl DevShot {
                     "screenoff" => {
                         if let Some(v) = app.tiller.screens.last() {
                             v.lock().unwrap().control = false;
+                        }
+                    }
+                    "screenfill" => {
+                        if let Some(v) = app.tiller.screens.last() {
+                            v.lock().unwrap().fill = true;
                         }
                     }
                     "screenclose" => {

@@ -601,6 +601,8 @@
 "Screen · {name}" = "画面 · {name}"
 "Show this host's screen" = "このホストの画面を表示"
 "Control" = "操作"
+"Fill" = "全体に表示"
+"Stretch the picture over the whole window" = "画像をウィンドウ全体に引き伸ばす"
 "Send your mouse and keys to this computer" = "マウスとキー入力をこのコンピュータに送る"
 "This host doesn't take control" = "このホストは操作を受け付けません"
 "Reconnect" = "再接続"

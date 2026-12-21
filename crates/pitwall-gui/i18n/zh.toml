@@ -601,6 +601,8 @@
 "Screen · {name}" = "屏幕 · {name}"
 "Show this host's screen" = "显示这台主机的屏幕"
 "Control" = "控制"
+"Fill" = "填满"
+"Stretch the picture over the whole window" = "将画面拉伸到整个窗口"
 "Send your mouse and keys to this computer" = "把鼠标和键盘操作发送到这台电脑"
 "This host doesn't take control" = "这台主机不接受控制"
 "Reconnect" = "重新连接"

@@ -601,6 +601,8 @@
 "Screen · {name}" = "화면 · {name}"
 "Show this host's screen" = "이 호스트의 화면 보기"
 "Control" = "제어"
+"Fill" = "채우기"
+"Stretch the picture over the whole window" = "화면을 창 전체로 늘리기"
 "Send your mouse and keys to this computer" = "마우스와 키 입력을 이 컴퓨터로 보내기"
 "This host doesn't take control" = "이 호스트는 원격 제어를 받지 않습니다"
 "Reconnect" = "다시 연결"

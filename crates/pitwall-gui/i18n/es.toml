@@ -601,6 +601,8 @@
 "Screen · {name}" = "Pantalla · {name}"
 "Show this host's screen" = "Mostrar la pantalla de este host"
 "Control" = "Controlar"
+"Fill" = "Llenar"
+"Stretch the picture over the whole window" = "Estirar la imagen a toda la ventana"
 "Send your mouse and keys to this computer" = "Enviar el ratón y el teclado a este ordenador"
 "This host doesn't take control" = "Este host no permite controlarlo"
 "Reconnect" = "Reconectar"

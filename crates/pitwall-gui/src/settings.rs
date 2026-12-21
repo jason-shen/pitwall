@@ -77,6 +77,8 @@ pub struct Settings {
     /// Shows the Tiller tab: tmux sessions on machines running tillerd.
     pub tiller: bool,
     pub tiller_hosts: Vec<pitwall_core::tiller::TillerHost>,
+    /// Screen windows stretch the picture over the whole window.
+    pub screen_fill: bool,
     /// Agent each project's reviewer runs.
     pub reviewer_agent: String,
     /// The daemon reviews an agent's worktree each time it finishes a turn
@@ -195,6 +197,7 @@ impl Default for Settings {
             keep_awake: true,
             tiller: false,
             tiller_hosts: vec![],
+            screen_fill: false,
             reviewer_agent: "claude".into(),
             review_agents: true,
             review_auto: false,

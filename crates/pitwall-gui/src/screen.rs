@@ -59,6 +59,13 @@ pub struct Viewer {
     resized: Option<Instant>,
     texture: Option<egui::TextureHandle>,
     video: Option<Rect>,
+    /// Stretch the picture over the whole window instead of keeping its shape.
+    pub fill: bool,
+    /// Set when the user flips `fill`, so the app can keep it for next time.
+    pub fill_changed: bool,
+    /// The picture size the window was last shaped to, so it's done once per
+    /// size and the user can resize freely after.
+    shaped: Option<[usize; 2]>,
     keys: InputMap,
     forwarding: bool,
     attempt: u64,
@@ -86,6 +93,9 @@ impl Viewer {
             resized: None,
             texture: None,
             video: None,
+            fill: false,
+            fill_changed: false,
+            shaped: None,
             keys: InputMap::default(),
             forwarding: false,
             attempt: 0,
@@ -268,6 +278,7 @@ pub fn show(ui: &mut Ui, v: &Shared) {
     egui::CentralPanel::default()
         .frame(Frame::new().fill(c::SIDEBAR))
         .show(ui, |ui| stage(ui, s, &mut act));
+    shape_window(&ctx, s);
 
     if s.attempt == 0 && s.want[0] > 0 {
         s.connect(&ctx, me, false);
@@ -329,6 +340,13 @@ fn toolbar(ui: &mut Ui, s: &mut Viewer, act: &mut Option<Act>) {
                 *act = Some(Act::Reopen);
             }
         }
+        if ui
+            .checkbox(&mut s.fill, tr("Fill"))
+            .on_hover_text(tr("Stretch the picture over the whole window"))
+            .changed()
+        {
+            s.fill_changed = true;
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui.button(tr("Reconnect")).clicked() {
                 *act = Some(Act::Reconnect);
@@ -360,7 +378,7 @@ fn stage(ui: &mut Ui, s: &mut Viewer, act: &mut Option<Act>) {
         (area.width() * ppp).round() as u32,
         (area.height() * ppp).round() as u32,
     ];
-    s.video = s.texture.as_ref().map(|t| fit(area, t.size_vec2(), ppp));
+    s.video = s.texture.as_ref().map(|t| if s.fill { snap(area, ppp) } else { fit(area, t.size_vec2(), ppp) });
     let painter = ui.painter_at(area);
     if let (Some(t), Some(r)) = (&s.texture, s.video) {
         let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
@@ -455,9 +473,51 @@ fn reopen_if_resized(ui: &Ui, s: &mut Viewer, act: &mut Option<Act>) {
 /// `size` letterboxed into `area`, on whole pixels so it stays sharp.
 fn fit(area: Rect, size: egui::Vec2, ppp: f32) -> Rect {
     let scale = (area.width() / size.x).min(area.height() / size.y);
-    let r = Rect::from_center_size(area.center(), size * scale);
+    snap(Rect::from_center_size(area.center(), size * scale), ppp)
+}
+
+fn snap(r: Rect, ppp: f32) -> Rect {
     let snap = |p: Pos2| Pos2::new((p.x * ppp).round() / ppp, (p.y * ppp).round() / ppp);
     Rect::from_min_max(snap(r.min), snap(r.max))
+}
+
+/// When a picture of a new size arrives, gives the window its shape so there
+/// are no bars. Keeps the width and changes the height, unless that won't
+/// fit on the monitor. A maximized or full-screen window is left alone.
+fn shape_window(ctx: &egui::Context, s: &mut Viewer) {
+    let Some(t) = &s.texture else { return };
+    let size = t.size();
+    if s.shaped == Some(size) || s.fill {
+        return;
+    }
+    let (inner, monitor, big) = ctx.input(|i| {
+        let v = i.viewport();
+        (v.inner_rect.map(|r| r.size()), v.monitor_size, v.maximized.unwrap_or(false) || v.fullscreen.unwrap_or(false))
+    });
+    let Some(inner) = inner else { return };
+    s.shaped = Some(size);
+    if big {
+        return;
+    }
+    if let Some(want) = shaped_size(inner, egui::vec2(size[0] as f32, size[1] as f32), monitor) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(want));
+    }
+}
+
+/// The window size whose picture area (below the 40-point toolbar) has the
+/// picture's shape, or None when it already has it.
+fn shaped_size(inner: egui::Vec2, picture: egui::Vec2, monitor: Option<egui::Vec2>) -> Option<egui::Vec2> {
+    const BAR: f32 = 40.0;
+    let aspect = picture.x / picture.y;
+    let mut w = inner.x;
+    let mut h = w / aspect;
+    // Leave room for the menu bar and the window's title.
+    if let Some(m) = monitor.filter(|m| h + BAR > m.y - 100.0) {
+        h = m.y - 100.0 - BAR;
+        w = h * aspect;
+    }
+    let want = egui::vec2(w.round(), (h + BAR).round());
+    ((want - inner).length() > 2.0).then_some(want)
 }
 
 /// What an input method is putting together, before it's committed.
@@ -502,6 +562,11 @@ fn forward_input(ui: &mut Ui, s: &mut Viewer) {
     s.keys
         .events(&events, video, s.scroll_scale(video), &mut out);
     s.send(&out);
+    // The host's own pointer is in the picture, a moment behind, so ours
+    // would show as a second one.
+    if ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| video.contains(p)) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+    }
     // Nothing in this window gets the keys meanwhile.
     ui.input_mut(|i| i.events.retain(|e| !is_keyboard(e)));
     // Lets the system's input method run, with its candidates by the pointer.
@@ -1629,5 +1694,16 @@ mod tests {
         assert_eq!(r.height(), 500.0);
         let r = fit(area, vec2(400.0, 400.0), 1.0);
         assert_eq!((r.min.x, r.width()), (250.0, 500.0));
+    }
+
+    #[test]
+    fn shapes_the_window_to_the_picture() {
+        let hd = vec2(1920.0, 1080.0);
+        // Keeps the width: 1200 wide needs 675 of picture plus the toolbar.
+        assert_eq!(shaped_size(vec2(1200.0, 780.0), hd, Some(vec2(2560.0, 1440.0))), Some(vec2(1200.0, 715.0)));
+        // Already the right shape.
+        assert_eq!(shaped_size(vec2(1200.0, 715.0), hd, None), None);
+        // Too tall for the monitor, so the height is capped and the width follows.
+        assert_eq!(shaped_size(vec2(1600.0, 600.0), hd, Some(vec2(1440.0, 900.0))), Some(vec2(1351.0, 800.0)));
     }
 }
